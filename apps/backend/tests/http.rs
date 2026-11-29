@@ -553,3 +553,103 @@ async fn identity_comes_from_verified_supabase_user_and_other_users_cannot_read_
     .await;
     assert_eq!(me["id"], USER_A);
 }
+
+#[tokio::test]
+async fn imported_originals_preserve_legacy_ids_bytes_and_ownership() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (_fixture, app) = fixture(120).await;
+    let path = r"C:\문서\견적.pdf";
+    let metadata = json!({"sourcePath":path,"displayName":"견적.pdf","sizeBytes":10});
+    let old = json(
+        app.clone()
+            .oneshot(request(
+                "POST",
+                "/v1/library/documents",
+                Some(metadata),
+                true,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(old["hasOriginal"], false);
+    let upload = |body: &'static [u8]| {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/library/import")
+            .header("authorization", format!("Bearer {KEY}"))
+            .header("content-type", "application/pdf")
+            .header("x-paperkit-path", STANDARD.encode(path))
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let pdf = b"\xef\xbb\xbf%PDF-1.7\nbinary\x00\xff";
+    for _ in 0..2 {
+        let response = app.clone().oneshot(upload(pdf)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let imported = json(response).await;
+        assert_eq!(imported["id"], old["id"]);
+        assert_eq!(imported["hasOriginal"], true);
+        assert_eq!(imported["sourceHash"], paperkit_api::db::sha256(pdf));
+    }
+    assert_eq!(
+        app.clone()
+            .oneshot(upload(b"invalid"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let second = json(
+        app.clone()
+            .oneshot(upload(b"%PDF-2.0\nchanged"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_ne!(second["id"], old["id"]);
+    let list = json(
+        app.clone()
+            .oneshot(request("GET", "/v1/library/documents", None, true))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    let document = format!("/v1/documents/{}", old["id"].as_str().unwrap());
+    let original = format!("{document}/original");
+    let mut other = request("GET", &original, None, true);
+    other.headers_mut().insert(
+        "authorization",
+        format!("Bearer {SECOND_KEY}").parse().unwrap(),
+    );
+    assert_eq!(
+        app.clone().oneshot(other).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let download = app
+        .clone()
+        .oneshot(request("GET", &original, None, true))
+        .await
+        .unwrap();
+    assert_eq!(download.headers()["content-type"], "application/pdf");
+    assert_eq!(
+        &to_bytes(download.into_body(), 1024).await.unwrap()[..],
+        pdf
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(request("DELETE", &document, None, true))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.oneshot(request("GET", &original, None, true))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}

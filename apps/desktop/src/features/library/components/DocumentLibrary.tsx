@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, FileText, Search, Star, Trash2, RefreshCw } from "lucide-react";
 import { useAuthStore } from "@/features/auth/model/auth-store";
 import { useFileStore } from "@/features/file-input/model/file-store";
-import { isDesktop } from "@/shared/desktop/files";
+import { captureAccount, accountIsCurrent } from "@/features/auth/lib/account-scope";
+import { cacheLibraryPdf, isDesktop } from "@/shared/desktop/files";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { IconButton } from "@/shared/ui/icon-button";
@@ -58,7 +59,7 @@ function DocumentLibraryContent({ owner }: { owner?: string }) {
     kind: "delete",
     title: "문서함에서 삭제",
     description:
-      "내 문서함의 기록과 서버 복구본을 제거합니다. 컴퓨터에 있는 원본 PDF는 유지됩니다.",
+      "내 문서함의 기록, 서버에 보관한 원본과 복구본을 제거합니다. 컴퓨터에 있는 원본 PDF는 유지됩니다.",
   });
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -130,8 +131,36 @@ function DocumentLibraryContent({ owner }: { owner?: string }) {
 
   const actionsBusy = !!working || loading;
   const cannotOpen = !isDesktop() || !ready || phase === "checking" || actionsBusy;
-  const openDocument = (document: LibraryDocument) =>
-    void useFileStore.getState().receive([document.sourcePath]);
+  async function openDocument(document: LibraryDocument) {
+    if (!owner) return;
+    if (!document.hasOriginal) return useFileStore.getState().receive([document.sourcePath]);
+    const scope = captureAccount(owner);
+    setWorking(document.id);
+    setError(null);
+    try {
+      if (!document.sourceHash) throw new Error("missing PDF hash");
+      const pdf = await libraryRequest<ArrayBuffer>(
+        `/documents/${document.id}/original`,
+        {},
+        owner,
+        "pdf",
+      );
+      if (!accountIsCurrent(scope)) return;
+      const path = await cacheLibraryPdf(
+        owner,
+        { ...document, sourceHash: document.sourceHash },
+        pdf,
+      );
+      if (accountIsCurrent(scope)) {
+        invalidateLibrary(owner, "documents");
+        await useFileStore.getState().receive([path], true);
+      }
+    } catch (cause) {
+      if (accountIsCurrent(scope)) setError(userErrorMessage(cause, "file"));
+    } finally {
+      if (accountIsCurrent(scope)) setWorking(null);
+    }
+  }
   return (
     <section aria-labelledby="library-title" className="min-w-0 border-t border-stone-300/80 pt-6">
       {removeDialog.dialog}
@@ -167,7 +196,10 @@ function DocumentLibraryContent({ owner }: { owner?: string }) {
               icon={RefreshCw}
               label="문서함 새로고침"
               disabled={loading || !!working}
-              onClick={refresh}
+              onClick={() => {
+                if (syncError && !error) useDocumentStatus.getState().retry?.();
+                refresh();
+              }}
             />
           </div>
         )}
@@ -203,7 +235,10 @@ function DocumentLibraryContent({ owner }: { owner?: string }) {
                 size="sm"
                 variant="ghost"
                 disabled={loading}
-                onClick={refresh}
+                onClick={() => {
+                  if (syncError && !error) useDocumentStatus.getState().retry?.();
+                  refresh();
+                }}
               />
             </div>
           )}
@@ -272,6 +307,7 @@ function DocumentLibraryContent({ owner }: { owner?: string }) {
                       {document.displayName}
                     </span>
                     <span className="mt-1 block truncate text-[11px] text-stone-400">
+                      {document.hasOriginal ? "서버 원본 · " : "로컬 경로 · "}
                       {document.sourcePath.replace(/[/\\][^/\\]+$/, "")}
                     </span>
                   </button>

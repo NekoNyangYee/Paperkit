@@ -19,6 +19,7 @@ pub struct Document {
     pub input: DocumentInput,
     pub created_at: i64,
     pub last_opened_at: i64,
+    pub has_original: bool,
     pub favorite: bool,
 }
 

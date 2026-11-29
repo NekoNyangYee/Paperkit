@@ -23,7 +23,8 @@ export function FileInput() {
   const [dragging, setDragging] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const file = useFileStore((state) => state.file);
-  const { phase, error, ready, initialize, receive, reportError, openFile } = useFileStore();
+  const { phase, error, ready, scopeOwner, initialize, receive, reportError, openFile } =
+    useFileStore();
   const busy = choosing || phase === "restoring" || phase === "checking" || phase === "clearing";
   const [listenerError, setListenerError] = useState<string | null>(null);
   const desktop = isDesktop();
@@ -127,6 +128,11 @@ export function FileInput() {
               ? "이 파일을 열까요?"
               : "PDF 파일을 끌어다 놓으세요"}
         </h1>
+        {scopeOwner && (
+          <p className="mt-2 text-sm text-stone-600">
+            가져온 PDF 원본을 내 문서함에 보관합니다. 파일당 최대 32 MiB입니다.
+          </p>
+        )}
         {file && (
           <div
             className="mt-7 rounded-2xl bg-stone-100/80 px-5 py-5 text-left"

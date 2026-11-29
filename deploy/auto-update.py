@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Deploy the exact CI-verified commit requested by GitHub Actions."""
 import argparse
-import fcntl
 import json
 import re
 import shutil
@@ -104,7 +103,7 @@ def deploy(root, sha, run):
         if not port.isdigit():
             raise ValueError("Invalid proxy port")
         subprocess.run(["python3", str(root / "deploy/smoke.py"), f"http://127.0.0.1:{port}/paperkit"], check=True)
-        subprocess.run(["python3", str(root / "deploy/smoke.py"), "https://thkim.tail969319.ts.net/paperkit"], check=True)
+        subprocess.run(["python3", str(root / "deploy/smoke.py"), "https://thkim.tail969319.ts.net:10000/paperkit"], check=True)
         state = {"sha": sha, "workflowRun": run["html_url"]}
         pending = root / ".deploy-state.tmp"
         pending.write_text(json.dumps(state) + "\n")
@@ -113,6 +112,8 @@ def deploy(root, sha, run):
 
 
 def main():
+    import fcntl
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--sha", required=True, help="Exact CI-verified main commit supplied by Actions")

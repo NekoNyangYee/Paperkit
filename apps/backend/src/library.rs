@@ -18,7 +18,7 @@ pub fn remember(conn: &mut Connection, owner: &str, input: DocumentInput) -> Res
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let existing: Option<String> = tx
         .query_row(
-            "SELECT id FROM documents WHERE owner_id=?1 AND source_path=?2",
+            "SELECT id FROM documents WHERE owner_id=?1 AND source_path=?2 ORDER BY (original_pdf IS NULL) DESC, last_opened_at DESC, id LIMIT 1",
             params![owner, input.source_path],
             |r| r.get(0),
         )
@@ -26,7 +26,7 @@ pub fn remember(conn: &mut Connection, owner: &str, input: DocumentInput) -> Res
     let document = if let Some(id) = existing {
         // Validate with the same rules as document creation before updating metadata.
         db::validate_document_input(owner, &input)?;
-        tx.execute("UPDATE documents SET display_name=?1,size_bytes=?2,last_opened_at=?3 WHERE id=?4 AND owner_id=?5",
+        tx.execute("UPDATE documents SET display_name=CASE WHEN original_pdf IS NULL THEN ?1 ELSE display_name END,size_bytes=CASE WHEN original_pdf IS NULL THEN ?2 ELSE size_bytes END,last_opened_at=?3 WHERE id=?4 AND owner_id=?5",
             params![input.display_name,input.size_bytes,now(),id,owner])?;
         db::get_document(&tx, owner, &id)?
     } else {
@@ -34,6 +34,72 @@ pub fn remember(conn: &mut Connection, owner: &str, input: DocumentInput) -> Res
     };
     tx.commit()?;
     Ok(document)
+}
+
+pub fn import_original(
+    conn: &mut Connection,
+    owner: &str,
+    path: String,
+    pdf: &[u8],
+) -> Result<Document> {
+    if pdf.len() > db::MAX_PDF_BYTES
+        || !pdf[..pdf.len().min(1024)].windows(9).any(|h| {
+            &h[..5] == b"%PDF-"
+                && h[6] == b'.'
+                && matches!(h[8], b'\r' | b'\n')
+                && ((h[5] == b'1' && (b'0'..=b'7').contains(&h[7]))
+                    || (h[5] == b'2' && h[7] == b'0'))
+        })
+    {
+        return Err(Error::Invalid("Expected a PDF up to 32 MiB"));
+    }
+    let input = DocumentInput {
+        display_name: path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        source_path: path,
+        source_hash: Some(db::sha256(pdf)),
+        source_modified_at: None,
+        size_bytes: pdf.len() as i64,
+    };
+    db::validate_document_input(owner, &input)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Prefer the identical original on a retry, then upgrade a legacy path record in place.
+    let existing = tx.query_row(
+        "SELECT id, original_pdf IS NOT NULL FROM documents WHERE owner_id=?1 AND source_path=?2 AND (source_hash=?3 OR (original_pdf IS NULL AND source_hash IS NULL)) ORDER BY (original_pdf IS NOT NULL) DESC LIMIT 1",
+        params![owner, input.source_path, input.source_hash],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+    ).optional()?;
+    let id = match existing {
+        Some((id, true)) => {
+            tx.execute(
+                "UPDATE documents SET last_opened_at=?1 WHERE id=?2",
+                params![now(), id],
+            )?;
+            id
+        }
+        Some((id, false)) => {
+            tx.execute("UPDATE documents SET original_pdf=?1,source_hash=?2,size_bytes=?3,display_name=?4,last_opened_at=?5 WHERE id=?6",
+                params![pdf,input.source_hash,input.size_bytes,input.display_name,now(),id])?;
+            id
+        }
+        None => {
+            let id = Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO documents (id,owner_id,source_path,display_name,size_bytes,source_hash,original_pdf,created_at,last_opened_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+                params![id,owner,input.source_path,input.display_name,input.size_bytes,input.source_hash,pdf,now()])?;
+            id
+        }
+    };
+    let document = db::get_document(&tx, owner, &id)?;
+    tx.commit()?;
+    Ok(document)
+}
+
+pub fn original(conn: &Connection, owner: &str, id: &str) -> Result<Vec<u8>> {
+    conn.query_row("UPDATE documents SET last_opened_at=?3 WHERE owner_id=?1 AND id=?2 AND original_pdf IS NOT NULL RETURNING original_pdf",
+        params![owner,id,now()], |r| r.get(0)).optional()?.ok_or(Error::NotFound)
 }
 
 pub fn documents(conn: &Connection, owner: &str, query: LibraryQuery) -> Result<Vec<Document>> {

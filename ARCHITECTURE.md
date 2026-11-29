@@ -101,7 +101,7 @@ crates/pdf-core/src/
 
 로그인 요청은 `features/auth/lib/request-session.ts`에서 SDK 세션과 화면의 계정 식별자를 함께 확인합니다. SDK 메모리 세션이 없으면 현재 계정의 갱신 토큰으로 복원하고, API의 401 응답에는 갱신을 한 번 공유한 뒤 재요청합니다. 갱신 중 계정이 바뀌면 이전 계정 결과를 반영하지 않습니다. 일시적인 인증 연결 실패는 로그아웃으로 처리하지 않습니다. 개발 중에는 같은 Supabase SDK 인스턴스를 HMR 사이에 유지하고 구독을 정리합니다. 같은 계정의 토큰이 갱신되면 문서함·도구함과 실패한 문서 기록을 다시 확인합니다.
 
-로컬 개발은 `pnpm dev:backend`로 `.env`의 Supabase 공개 설정을 읽어 `127.0.0.1:18081`에 서버를 실행합니다. 개발 DB는 `.cache/dev-backend/paperkit.sqlite3`에 별도로 생성됩니다. Vite 개발 화면은 `/api` 프록시로 로컬 서버를 사용하며, 배포 빌드는 `VITE_API_BASE_URL`을 사용합니다. 로컬 검증에 운영 서버 재배포나 SSH 접속은 필요하지 않습니다.
+로컬 개발은 `pnpm dev:backend`로 `.env`의 `LOCAL_API_BASE_URL`(기본 `http://127.0.0.1:18081`)에 Rust API를 실행합니다. 개발 DB는 `.cache/dev-backend/paperkit.sqlite3`에 생성됩니다. Vite의 `/api` 프록시는 `DEV_API_TARGET=local`일 때 이 주소를 사용합니다. 개발 중 운영 문서함에 연결하려면 `DEV_API_TARGET=production`으로 설정합니다. 배포 빌드는 항상 `VITE_API_BASE_URL`을 사용합니다.
 
 `apps/backend/src/library.rs`는 문서 메타데이터 등록·검색·즐겨찾기와 개인 도구 CRUD를 담당합니다. 모든 API는 인증된 사용자 식별자로 데이터를 제한합니다. `003_library.sql`은 즐겨찾기 컬럼과 도구 테이블을 추가하며, 서버 시작 시 기존 데이터베이스에 순서대로 적용됩니다. 이 기능을 사용하려면 새 서버 코드도 배포해야 합니다.
 
@@ -138,3 +138,5 @@ PDFium 통합 검증에는 준비된 네이티브 리소스가 필요합니다. 
 공통 UI는 `shared/ui/`의 shadcn/Radix 구성요소를 사용합니다. Select·Switch·Slider·RadioGroup·Popover와 Button·Input·Textarea를 이 경로에서 교체할 수 있습니다. Dialog·AlertDialog·Select의 Radix 포커스 관리 버전은 함께 맞춰 모달 내부 포털의 포커스 충돌을 방지합니다. 초기화는 공통 확인창을 거치고, 워터마크·서명 모달은 닫힘 상태에서 퇴장 애니메이션이 끝날 때까지 소유 컴포넌트를 유지합니다.
 
 앱 정보 컴포넌트는 네이티브 앱 시작 시 릴리즈를 확인합니다. 새 정식 버전이 있을 때만 i 버튼 아래 알림을 표시하며, 알림을 닫거나 버전 창에서 확인하면 해당 버전의 말풍선은 현재 화면 세션 동안 다시 표시하지 않습니다.
+
+Paperkit 운영 주소는 `https://thkim.tail969319.ts.net:10000/paperkit`입니다. 라즈베리 파이에서 `bash deploy/funnel.sh --publish`로 전용 HTTPS 포트 10000을 내부 Caddy 포트(기본 18080)에 연결합니다. 이미 사용 중인 포트라면 스크립트가 중단됩니다.

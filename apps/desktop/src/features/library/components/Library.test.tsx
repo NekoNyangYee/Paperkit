@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   documents: vi.fn(),
   tools: vi.fn(),
   receive: vi.fn(),
+  readPdf: vi.fn(async () => new TextEncoder().encode("%PDF-1.7\n").buffer),
+  cachePdf: vi.fn(async () => "C:/cache/server.pdf"),
   image: vi.fn(),
 }));
 vi.mock("../lib/api", () => ({
@@ -37,6 +39,8 @@ vi.mock("@/features/pdf-editor/components/stamps/SignatureDialog", () => ({
 vi.mock("@/shared/desktop/files", async (original) => ({
   ...(await original<object>()),
   isDesktop: () => true,
+  readImportPdf: mocks.readPdf,
+  cacheLibraryPdf: mocks.cachePdf,
 }));
 import { useAuthStore } from "@/features/auth/model/auth-store";
 import { useFileStore } from "@/features/file-input/model/file-store";
@@ -194,6 +198,7 @@ beforeEach(() => {
     phase: "idle",
     receive: mocks.receive,
     file: null,
+    lastImport: null,
     openedFileId: null,
     persistenceError: null,
   });
@@ -212,7 +217,7 @@ afterEach(() => {
 
 it("opens a recorded local path and updates favorites through the server", async () => {
   render(<DocumentLibrary />);
-  fireEvent.click(await screen.findByRole("button", { name: /견적서.pdf C:/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /견적서\.pdf 로컬 경로/ }));
   expect(mocks.receive).toHaveBeenCalledWith([document.sourcePath]);
   fireEvent.click(screen.getByRole("button", { name: "견적서.pdf 즐겨찾기" }));
   await waitFor(() =>
@@ -304,7 +309,7 @@ it("keeps failed document registration in the library instead of interrupting PD
     sizeBytes: 1024,
   };
   mocks.request.mockRejectedValueOnce(new Error("문서를 기록하지 못했습니다."));
-  useFileStore.setState({ file, openedFileId: file.id });
+  useFileStore.setState({ file, lastImport: file, openedFileId: file.id });
   render(<LibrarySync />);
   await waitFor(() =>
     expect(useDocumentStatus.getState().error).toBe(
@@ -314,14 +319,14 @@ it("keeps failed document registration in the library instead of interrupting PD
   expect(useFileStore.getState().persistenceError).toBeNull();
   expect(useFileStore.getState().openedFileId).toBe(file.id);
   expect(mocks.request).toHaveBeenCalledWith(
-    "/library/documents",
+    "/library/import",
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({
-        sourcePath: file.path,
-        displayName: file.name,
-        sizeBytes: file.sizeBytes,
-      }),
+      headers: {
+        "Content-Type": "application/pdf",
+        "X-Paperkit-Path": btoa(String.fromCharCode(...new TextEncoder().encode(file.path))),
+      },
+      body: new TextEncoder().encode("%PDF-1.7\n").buffer,
     }),
     "owner-a",
   );
@@ -482,7 +487,7 @@ it("does not show a previous account's tools when a late request completes", asy
 
 it("registers an opened document once across StrictMode, tab switches and token rotations", async () => {
   const file = { id: "dedup-open", path: "C:/dedup.pdf", name: "dedup.pdf", sizeBytes: 100 };
-  useFileStore.setState({ file, openedFileId: file.id });
+  useFileStore.setState({ file, lastImport: file, openedFileId: file.id });
   const view = render(
     <StrictMode>
       <LibrarySync />
@@ -490,7 +495,7 @@ it("registers an opened document once across StrictMode, tab switches and token 
   );
   await waitFor(() => expect(mocks.request).toHaveBeenCalledOnce());
   act(() => useFileStore.setState({ file: null, openedFileId: null }));
-  act(() => useFileStore.setState({ file, openedFileId: file.id }));
+  act(() => useFileStore.setState({ file, lastImport: file, openedFileId: file.id }));
   act(() =>
     useAuthStore.setState({
       session: { user: { id: "owner-a" }, access_token: "renewed" } as never,
@@ -520,8 +525,9 @@ it("does not apply a late document registration after an A to B to A account cha
     }),
   );
   const file = { id: "late-open", path: "C:/late.pdf", name: "late.pdf", sizeBytes: 100 };
-  useFileStore.setState({ file, openedFileId: file.id });
+  useFileStore.setState({ file, lastImport: file, openedFileId: file.id });
   const view = render(<LibrarySync />);
+  await waitFor(() => expect(mocks.request).toHaveBeenCalledOnce());
   view.unmount();
   act(() => {
     login("owner-b");
@@ -561,4 +567,29 @@ it("does not accept a stale tool update after returning to the original account"
   finish({ ...tool, name: "late" });
   await pending;
   expect(useToolStore.getState().tools).toEqual([tool]);
+});
+
+it("opens the stored original on a computer without the source path", async () => {
+  const stored = { ...document, hasOriginal: true, sourceHash: "a".repeat(64) };
+  const pdf = new TextEncoder().encode("%PDF-1.7\\n").buffer;
+  mocks.documents.mockResolvedValue([stored]);
+  mocks.request.mockResolvedValueOnce(pdf);
+  render(<DocumentLibrary />);
+  fireEvent.click(await screen.findByText(document.displayName));
+  await waitFor(() => expect(mocks.receive).toHaveBeenCalledWith(["C:/cache/server.pdf"], true));
+  expect(mocks.cachePdf).toHaveBeenCalledWith("owner-a", stored, pdf);
+  expect(mocks.receive).not.toHaveBeenCalledWith([document.sourcePath]);
+});
+
+it("skips upload for restored tabs and downloaded copies", async () => {
+  const file = {
+    id: "restored",
+    path: "C:/cache/old.pdf",
+    name: "old.pdf",
+    sizeBytes: 100,
+  };
+  useFileStore.setState({ file, lastImport: null, openedFileId: file.id });
+  render(<LibrarySync />);
+  await act(async () => {});
+  expect(mocks.request).not.toHaveBeenCalled();
 });

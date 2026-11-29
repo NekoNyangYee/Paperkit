@@ -45,6 +45,7 @@ check("/healthz", 200)
 check("/v1/documents", 401)
 check("/v1/library/documents", 401)
 check("/v1/library/tools", 401)
+check("/v1/documents/00000000-0000-0000-0000-000000000000/original", 401)
 if key:
     check("/v1/me", 200, authorized=True)
     check("/v1/documents?limit=1", 200, authorized=True)

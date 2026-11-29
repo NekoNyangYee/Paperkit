@@ -1,5 +1,5 @@
 //! Desktop startup, managed state and IPC registration.
-use crate::commands::{auth, files, preview, reading, updates};
+use crate::commands::{auth, files, library, preview, reading, updates};
 use tauri::Manager;
 
 pub fn run() {
@@ -44,6 +44,8 @@ pub fn run() {
             auth::write_auth_refresh_token,
             updates::download_update,
             updates::install_update,
+            library::read_import_pdf,
+            library::cache_library_pdf,
             files::receive_file_input,
             files::synchronize_selection,
             files::clear_selection,

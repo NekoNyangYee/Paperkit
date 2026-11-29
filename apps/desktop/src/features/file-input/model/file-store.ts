@@ -29,6 +29,7 @@ export function registerTabCloseGuard(id: string, guard: () => Promise<boolean>)
 interface AppStore {
   scopeOwner: string | null;
   accountInitialized: boolean;
+  lastImport: FileInfo | null;
   file: FileInfo | null;
   phase: Phase;
   error: string | null;
@@ -49,7 +50,7 @@ interface AppStore {
   openFile: () => void;
   initialize: () => Promise<void>;
   changeOwner: (owner: string | null) => Promise<void>;
-  receive: (paths: string[]) => Promise<void>;
+  receive: (paths: string[], fromLibrary?: boolean) => Promise<void>;
   replaceFile: (paths: string[]) => Promise<void>;
   clear: () => Promise<void>;
   reportError: (cause: unknown) => void;
@@ -127,7 +128,7 @@ export const useFileStore = create<AppStore>((set, get) => {
       tabNotice:
         "새 탭을 추가하려면 로그인해 주세요. 현재 문서를 닫으면 이 탭에서 다른 PDF를 열 수 있습니다.",
     });
-  const run = async (operation: "check" | "clear", paths: string[] = []) => {
+  const run = async (operation: "check" | "clear", paths: string[] = [], fromLibrary = false) => {
     if (!get().ready || useAuthStore.getState().busy) return;
     const activeFile = get().tabs.find((tab) => tab.id === get().activeTabId)?.file;
     if (operation === "check" && !canAddTab() && activeFile) {
@@ -143,7 +144,11 @@ export const useFileStore = create<AppStore>((set, get) => {
         operation === "check" ? await inspectFile(paths, revision) : await clearSelection(revision);
       if (scope === scopeRequest && get().scopeOwner === owner && get().revision === revision) {
         if (result.error) set({ phase: "error", error: result.error });
-        else apply(result, operation === "check");
+        else {
+          apply(result, operation === "check");
+          if (owner && operation === "check" && !fromLibrary && result.file)
+            set({ lastImport: result.file });
+        }
       } else if (scope !== scopeRequest && result.revision === revision && result.file) {
         void closeFile(result.file.id).catch(() => {});
       }
@@ -156,6 +161,7 @@ export const useFileStore = create<AppStore>((set, get) => {
   return {
     scopeOwner: null,
     accountInitialized: false,
+    lastImport: null,
     file: null,
     phase: "idle",
     error: null,
@@ -256,6 +262,7 @@ export const useFileStore = create<AppStore>((set, get) => {
       const blank = emptyTab();
       set({
         scopeOwner: owner,
+        lastImport: null,
         tabNotice: null,
         ready: false,
         phase: "restoring",
@@ -318,7 +325,11 @@ export const useFileStore = create<AppStore>((set, get) => {
                   throw new Error(result.error ?? "파일을 열지 못했어요.");
                 if (paths.has(result.file.path)) continue;
                 paths.add(result.file.path);
-                tabs.push({ id: tab.id, file: result.file, view: tab.view });
+                tabs.push({
+                  id: tab.id,
+                  file: result.file,
+                  view: tab.view,
+                });
               } catch {
                 if (current()) failures.push(tab.path);
               }
@@ -340,7 +351,7 @@ export const useFileStore = create<AppStore>((set, get) => {
       restoring = { owner, promise };
       return promise;
     },
-    receive: (paths) => run("check", paths),
+    receive: (paths, fromLibrary) => run("check", paths, fromLibrary),
     replaceFile: (paths) => run("check", paths),
     clear: async () => {
       const tab = get().tabs.find((tab) => tab.file?.id === get().openedFileId);

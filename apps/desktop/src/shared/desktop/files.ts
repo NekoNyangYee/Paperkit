@@ -71,3 +71,24 @@ export const inspectFile = (paths: string[], revision: number) =>
 export const clearSelection = (revision: number) =>
   selectionCommand("clear_selection", { revision });
 export const closeFile = (fileId: string) => invoke<void>("close_file", { fileId });
+
+export const readImportPdf = (fileId: string) => invoke<ArrayBuffer>("read_import_pdf", { fileId });
+
+export function encodeHeader(value: string) {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(value)));
+}
+
+export function cacheLibraryPdf(
+  owner: string,
+  document: { id: string; displayName: string; sourceHash: string },
+  bytes: ArrayBuffer,
+) {
+  return invoke<string>("cache_library_pdf", new Uint8Array(bytes), {
+    headers: {
+      "x-owner": owner,
+      "x-document": document.id,
+      "x-name": encodeHeader(document.displayName),
+      "x-hash": document.sourceHash,
+    },
+  });
+}

@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 45
     environment:
       name: production
-      url: https://thkim.tail969319.ts.net/paperkit/healthz
+      url: https://thkim.tail969319.ts.net:10000/paperkit/healthz
     steps:
       - name: Deploy verified commit and check APIs
         shell: bash

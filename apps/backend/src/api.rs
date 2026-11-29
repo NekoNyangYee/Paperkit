@@ -91,6 +91,11 @@ pub fn router(database: Database, config: &Config) -> Result<Router, reqwest::Er
             "/library/documents",
             get(library_documents).post(remember_document),
         )
+        .route(
+            "/library/import",
+            axum::routing::post(import_original).layer(DefaultBodyLimit::max(db::MAX_PDF_BYTES)),
+        )
+        .route("/documents/{id}/original", get(get_original))
         .route("/documents/{id}/favorite", axum::routing::put(set_favorite))
         .route(
             "/library/tools",
@@ -119,7 +124,11 @@ pub fn router(database: Database, config: &Config) -> Result<Router, reqwest::Er
     let cors = CorsLayer::new()
         .allow_origin(config.cors_origins.clone())
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::HeaderName::from_static("x-paperkit-path"),
+        ]);
     Ok(Router::new()
         .route("/healthz", get(health))
         .nest("/v1", api)
@@ -215,6 +224,57 @@ async fn remember_document(
             .await?,
     ))
 }
+async fn import_original(
+    State(state): State<ApiState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Document>, Error> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        != Some("application/pdf")
+    {
+        return Err(Error::Invalid("Content-Type must be application/pdf"));
+    }
+    let path = headers
+        .get("x-paperkit-path")
+        .filter(|v| v.len() <= 5464)
+        .and_then(|v| STANDARD.decode(v.as_bytes()).ok())
+        .and_then(|v| String::from_utf8(v).ok())
+        .ok_or(Error::Invalid("Invalid source path"))?;
+    Ok(Json(
+        state
+            .database
+            .run(move |c| crate::library::import_original(c, &user.id, path, &body))
+            .await?,
+    ))
+}
+
+async fn get_original(
+    State(state): State<ApiState>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Path(value): Path<String>,
+) -> Result<Response, Error> {
+    let id = id(value)?;
+    let pdf = state
+        .database
+        .run(move |c| crate::library::original(c, &user.id, &id))
+        .await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=original.pdf",
+            ),
+        ],
+        pdf,
+    )
+        .into_response())
+}
+
 async fn set_favorite(
     State(state): State<ApiState>,
     Extension(user): Extension<AuthenticatedUser>,

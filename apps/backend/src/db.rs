@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_ownership.sql"),
     include_str!("../migrations/003_library.sql"),
     include_str!("../migrations/004_signature_tools.sql"),
+    include_str!("../migrations/005_document_originals.sql"),
 ];
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
 
@@ -203,9 +204,10 @@ fn document_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
         created_at: row.get(6)?,
         last_opened_at: row.get(7)?,
         favorite: row.get(8)?,
+        has_original: row.get(9)?,
     })
 }
-const DOCUMENT_COLUMNS: &str = "id,source_path,display_name,size_bytes,source_modified_at,source_hash,created_at,last_opened_at,favorite";
+const DOCUMENT_COLUMNS: &str = "id,source_path,display_name,size_bytes,source_modified_at,source_hash,created_at,last_opened_at,favorite,original_pdf IS NOT NULL";
 pub fn validate_document_input(owner: &str, input: &DocumentInput) -> Result<()> {
     if !valid_id(owner) {
         return Err(Error::Invalid("Invalid owner"));
@@ -232,6 +234,7 @@ pub fn create_document(conn: &Connection, owner: &str, input: DocumentInput) -> 
         created_at: now(),
         last_opened_at: now(),
         favorite: false,
+        has_original: false,
     };
     let d = &document;
     conn.execute(

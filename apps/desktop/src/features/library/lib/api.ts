@@ -11,6 +11,8 @@ export interface LibraryDocument {
   displayName: string;
   sizeBytes: number;
   lastOpenedAt: number;
+  hasOriginal?: boolean;
+  sourceHash?: string | null;
   favorite: boolean;
 }
 export type ToolKind = "image" | "text" | "watermark" | "signature";
@@ -27,6 +29,7 @@ export async function libraryRequest<T>(
   path: string,
   init: RequestInit = {},
   owner = useAuthStore.getState().session?.user.id,
+  format: "json" | "pdf" = "json",
 ): Promise<T> {
   if (!supabase || !authConfig || !owner)
     throw new UserFacingError("로그인한 뒤 다시 이용해 주세요.");
@@ -42,7 +45,11 @@ export async function libraryRequest<T>(
       Authorization: `Bearer ${session.access_token}`,
     },
     signal: AbortSignal.any(
-      [init.signal, scope.signal, AbortSignal.timeout(20000)].filter((s): s is AbortSignal => !!s),
+      [
+        init.signal,
+        scope.signal,
+        AbortSignal.timeout(format === "pdf" || path === "/library/import" ? 60000 : 20000),
+      ].filter((s): s is AbortSignal => !!s),
     ),
     redirect: "error",
     cache: "no-store",
@@ -107,12 +114,21 @@ export async function libraryRequest<T>(
         "잠시 쉬었다가 다시 시도해 주세요. 요청을 차례로 처리하고 있습니다.",
       );
     if (response.status === 413)
-      throw new UserFacingError("이미지 크기를 조금 줄여 다시 선택해 주세요.");
+      throw new UserFacingError(
+        path === "/library/import"
+          ? "문서함에는 최대 32 MiB의 PDF를 보관할 수 있어요."
+          : "이미지 크기를 조금 줄여 다시 선택해 주세요.",
+      );
     throw new UserFacingError(fallback);
   }
   let value: unknown;
   try {
-    value = response.status === 204 ? undefined : await response.json();
+    value =
+      response.status === 204
+        ? undefined
+        : format === "pdf"
+          ? await response.arrayBuffer()
+          : await response.json();
   } catch (cause) {
     throw new UserFacingError(fallback, { cause });
   }
