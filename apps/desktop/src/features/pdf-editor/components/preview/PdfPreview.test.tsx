@@ -1671,7 +1671,7 @@ it("selects a real object, applies an edit with its revision and refreshes page 
     action: { kind: "replace", page: 0, object: 0, text: "Hello PDF" },
   });
   expect(screen.queryByRole("textbox", { name: "내용" })).toBeNull();
-  expect(screen.getByText("저장하지 않은 변경 있음")).toBeTruthy();
+  expect(screen.getByText("저장되지 않은 변경사항")).toBeTruthy();
   expect(
     mocks.invoke.mock.calls.filter(
       ([command, args]) =>
@@ -1933,6 +1933,7 @@ it("warns before applying missing glyphs and only substitutes after explicit cho
 });
 
 it("preserves dirty state on save cancellation/failure and clears it after verified save", async () => {
+  useAuthStore.setState({ session: null });
   mocks.invoke.mockImplementation(async (command, args) =>
     command === "render_selected_page"
       ? {
@@ -1956,11 +1957,11 @@ it("preserves dirty state on save cancellation/failure and clears it after verif
   mocks.invoke.mockRejectedValueOnce("이미 존재하는 파일입니다.");
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await screen.findByRole("alert");
-  expect(screen.getByText("저장하지 않은 변경 있음")).toBeTruthy();
+  expect(screen.getByText(/저장되지 않은 변경사항/)).toBeTruthy();
   mocks.invoke.mockResolvedValueOnce({ revision: 1, dirty: false, canUndo: true, canRedo: false });
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await screen.findByText("새 PDF로 저장하고 다시 열어 검증했습니다.");
-  expect(screen.queryByText("저장하지 않은 변경 있음")).toBeNull();
+  expect(screen.queryByText(/저장되지 않은 변경사항/)).toBeNull();
 });
 
 it("only handles document shortcuts while its tab is active", async () => {
@@ -2073,7 +2074,7 @@ it("preserves the original font when replacement fails", async () => {
   expect(
     within(screen.getByRole("combobox", { name: "글꼴" })).getByText("Helvetica"),
   ).toBeTruthy();
-  expect(screen.queryByText("저장하지 않은 변경 있음")).toBeNull();
+  expect(screen.queryByText(/저장되지 않은 변경사항/)).toBeNull();
 });
 
 it("places navigation below the page and synchronizes typed jumps with thumbnails", async () => {

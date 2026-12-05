@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import * as Menu from "@radix-ui/react-context-menu";
 import { cn } from "@/shared/lib/utils";
+import { deleteTone } from "./button";
 
 const nativeEditing = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
 
@@ -85,7 +86,7 @@ export function ContextMenuItem({
       {...props}
       className={cn(
         "flex cursor-default select-none items-center gap-2.5 rounded px-2.5 py-2 text-sm leading-none outline-none data-[highlighted]:bg-stone-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0",
-        destructive && "text-red-700 data-[highlighted]:bg-red-50",
+        destructive && deleteTone,
         className,
       )}
     />

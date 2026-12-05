@@ -13,6 +13,12 @@ pub(crate) struct History {
 }
 
 impl History {
+    pub fn snapshot(&self, revision: u64) -> Result<Vec<u8>, PreviewError> {
+        if revision != self.state.revision {
+            return Err(PreviewError::StaleObject);
+        }
+        self.bytes.clone().ok_or(PreviewError::StaleObject)
+    }
     pub fn watermark_settings(
         &self,
         document: &PdfDocument<'_>,

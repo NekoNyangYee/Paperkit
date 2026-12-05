@@ -15,6 +15,17 @@ pub struct Paperframe {
 }
 
 impl Paperframe {
+    pub fn snapshot(&self, id: String, revision: u64) -> Result<Vec<u8>, PreviewError> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.sender
+            .send(Request::Snapshot {
+                id,
+                revision,
+                reply,
+            })
+            .map_err(|_| PreviewError::WorkerStopped)?;
+        receiver.recv().map_err(|_| PreviewError::WorkerStopped)?
+    }
     pub fn save_masked_copy(
         &self,
         id: String,

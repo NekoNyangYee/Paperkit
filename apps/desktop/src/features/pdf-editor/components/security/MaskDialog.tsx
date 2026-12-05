@@ -748,8 +748,7 @@ export function MaskDialog({
                       )}
                       <Button
                         size="icon"
-                        variant="ghost"
-                        className="text-rose-700 hover:bg-rose-50"
+                        variant="destructive"
                         aria-label={`영역 ${i + 1} 삭제`}
                         title="삭제"
                         onClick={() => remove(i)}

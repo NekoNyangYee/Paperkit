@@ -3,8 +3,11 @@ import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/shared/lib/utils";
 
+export const deleteTone =
+  "bg-transparent text-rose-700 hover:bg-rose-100 hover:text-rose-800 data-[highlighted]:bg-rose-100 focus-visible:ring-rose-700";
+
 export const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -13,7 +16,8 @@ export const buttonVariants = cva(
         outline: "border border-stone-200 bg-white hover:bg-stone-100",
         secondary: "bg-stone-100 text-stone-800 hover:bg-stone-200",
         ghost: "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
-        destructive: "bg-red-700 text-white hover:bg-red-800",
+        destructive: deleteTone,
+        edit: "bg-emerald-50 text-emerald-800 hover:bg-emerald-100",
         link: "text-stone-500 underline-offset-4 hover:text-stone-900 hover:underline",
       },
       size: {

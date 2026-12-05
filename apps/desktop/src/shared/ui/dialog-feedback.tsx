@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 
 export type MessageKind = "info" | "success" | "warning" | "error";
-export type ConfirmKind = "delete" | "reset" | "discard";
+export type ConfirmKind = "delete" | "reset" | "discard" | "warning";
 
 const appearance = {
   info: { Icon: Info, color: "bg-sky-50 text-sky-700" },

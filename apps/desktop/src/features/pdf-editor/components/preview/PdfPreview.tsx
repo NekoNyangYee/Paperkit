@@ -74,6 +74,7 @@ import { LoginRequiredDialog } from "@/features/auth/components/LoginRequiredDia
 import { useAuthStore } from "@/features/auth/model/auth-store";
 import { SavedToolPicker } from "@/features/library/components/SavedToolPicker";
 import type { LibraryTool } from "@/features/library/lib/api";
+import { AUTOSAVE_DELAY, useAutosave } from "@/features/library/model/use-autosave";
 
 function originalFontIssue(cause: unknown) {
   const message = errorDetail(cause);
@@ -159,8 +160,70 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
   const unsavedDraft =
     selected !== null &&
     (draft !== selected.text || blockSize !== null || selected.alignment !== undefined);
+  const [composingText, setComposingText] = useState(false);
+  const autoCommitted = useRef(-1);
+  const autosave = useAutosave(
+    file,
+    session?.user.id,
+    editState.revision,
+    autoCommitted.current === editState.revision,
+  );
+  const commitIdle = useEventCallback(async () => {
+    if (composing.current || working.current) return;
+    autoCommitted.current = editState.revision + 1;
+    if (!(await commitDraft())) autoCommitted.current = -1;
+  });
+  useEffect(() => {
+    if (
+      !session ||
+      !unsavedDraft ||
+      composingText ||
+      fontResolution ||
+      fontWarning ||
+      editError ||
+      loading ||
+      busy
+    )
+      return;
+    const timer = setTimeout(() => void commitIdle(), AUTOSAVE_DELAY);
+    return () => clearTimeout(timer);
+  }, [
+    session,
+    unsavedDraft,
+    draft,
+    blockSize,
+    selected,
+    composingText,
+    fontResolution,
+    fontWarning,
+    editError,
+    loading,
+    busy,
+    commitIdle,
+  ]);
+  const serverSaved = autosave.status?.phase === "saved";
+  const dirty =
+    unsavedDraft ||
+    (editState.dirty && !serverSaved) ||
+    (!!session && editState.revision > 0 && !serverSaved);
+  const savePhase = !session
+    ? "guest"
+    : unsavedDraft
+      ? "pending"
+      : (autosave.status?.phase ??
+        (editState.revision ? "pending" : file.cloud ? "saved" : "idle"));
+  const saveLabels = {
+    pending: "저장되지 않은 변경사항",
+    saving: "서버에 저장 중…",
+    saved: "서버 저장 완료",
+    error: "자동 저장 실패",
+    guest: dirty
+      ? "저장되지 않은 변경사항 · 로그인하면 자동 저장"
+      : "로컬 문서 · 로그인하면 자동 저장",
+    idle: "변경사항 없음",
+  };
   const closeState = useRef({ dirty: false, busy: false });
-  closeState.current = { dirty: editState.dirty || unsavedDraft, busy };
+  closeState.current = { dirty, busy };
   const clear = useFileStore((state) => state.clear);
   const selectionError = useFileStore((state) => state.error);
   const clearing = useFileStore((state) => state.phase === "clearing");
@@ -169,13 +232,12 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     useFileStore.getState().updateView(file.id, { pageIndex, zoom, sidebarOpen });
   }, [file.id, pageIndex, zoom, sidebarOpen]);
   useEffect(() => {
-    const dirty = editState.dirty || unsavedDraft;
     useFileStore.setState((state) => ({
       tabs: state.tabs.map((tab) =>
         tab.file?.id === file.id && tab.dirty !== dirty ? { ...tab, dirty } : tab,
       ),
     }));
-  }, [file.id, editState.dirty, unsavedDraft]);
+  }, [file.id, dirty]);
 
   const detectedStyle = useMemo(
     () => selectionStyle(selected, page?.text.objects ?? [], fonts),
@@ -1098,6 +1160,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
   });
   const composeText = useEventCallback((value: boolean) => {
     composing.current = value;
+    setComposingText(value);
   });
 
   function replaceWithStars() {
@@ -1290,9 +1353,21 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                 <span className="ml-2 text-xs font-normal text-stone-500">복구된 사본</span>
               )}
             </h1>
-            {editState.dirty && (
-              <p className="mt-1 text-xs text-stone-500">저장하지 않은 변경 있음</p>
-            )}
+            <div className="mt-1 flex items-center gap-2 text-xs text-stone-500">
+              <span role="status" aria-live="polite">
+                {saveLabels[savePhase]}
+              </span>
+              {savePhase === "error" && (
+                <>
+                  <button type="button" className="shrink-0 underline" onClick={autosave.retry}>
+                    다시 시도
+                  </button>
+                  <span className="truncate" title={autosave.status?.message}>
+                    {autosave.status?.message}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
           {!!page?.signatures?.length && <SignatureStatus reports={page.signatures} />}
           <div className="flex items-center gap-3">

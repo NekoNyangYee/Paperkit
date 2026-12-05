@@ -1,4 +1,4 @@
-import { isDesktop } from "./files";
+import { isDesktop, type CloudDocument } from "./files";
 
 export interface TabView {
   pageIndex: number;
@@ -7,7 +7,7 @@ export interface TabView {
 }
 export interface SavedWorkspace {
   version: 1;
-  tabs: { id: string; path: string | null; view?: TabView }[];
+  tabs: { id: string; path: string | null; view?: TabView; cloud?: CloudDocument }[];
   activeTabId: string;
 }
 let storePromise: Promise<import("@tauri-apps/plugin-store").Store> | undefined;
@@ -39,6 +39,13 @@ export function parseWorkspace(value: unknown): SavedWorkspace | null {
     tabs.push({
       id: tab.id,
       path: tab.path,
+      ...(tab.cloud &&
+      /^[0-9a-f-]{36}$/i.test(tab.cloud.id) &&
+      /^[a-f0-9]{64}$/.test(tab.cloud.sourceHash) &&
+      Number.isSafeInteger(tab.cloud.revision) &&
+      tab.cloud.revision >= 0
+        ? { cloud: tab.cloud }
+        : {}),
       ...(view &&
       Number.isSafeInteger(view.pageIndex) &&
       view.pageIndex >= 0 &&

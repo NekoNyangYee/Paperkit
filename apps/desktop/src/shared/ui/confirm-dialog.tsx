@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButton, type ButtonAction } from "./action-button";
+import { Button } from "./button";
 import { DialogFeedbackIcon, type ConfirmKind } from "./dialog-feedback";
 import {
   AlertDialog,
@@ -12,7 +13,7 @@ export function useConfirmDialog({
   kind,
   title,
   description,
-  action = kind,
+  action = kind === "warning" ? "proceed" : kind,
 }: {
   kind: ConfirmKind;
   title: string;
@@ -66,11 +67,24 @@ export function useConfirmDialog({
           {description}
         </AlertDialogDescription>
         <div className="mt-6 flex justify-end gap-2">
+          {kind === "warning" && (
+            <Button variant="link" onClick={() => finish(false)}>
+              돌아가기
+            </Button>
+          )}
           <AlertDialogAction asChild>
             <ActionButton
               action={action}
               onClick={() => finish(true)}
-              className={`text-white ${{ delete: "bg-red-700", reset: "bg-indigo-700", discard: "bg-amber-800" }[kind]}`}
+              variant={kind === "delete" ? "destructive" : "default"}
+              className={
+                {
+                  delete: undefined,
+                  warning: undefined,
+                  reset: "bg-indigo-700 hover:bg-indigo-700/90",
+                  discard: "bg-amber-800 hover:bg-amber-900",
+                }[kind]
+              }
             />
           </AlertDialogAction>
         </div>

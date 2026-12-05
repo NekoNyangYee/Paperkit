@@ -1,4 +1,4 @@
-import { Button } from "@/shared/ui/button";
+import { Button, deleteTone } from "@/shared/ui/button";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { renderThumbnail } from "@/shared/pdf/api";
@@ -444,7 +444,7 @@ export function PageSidebar({
                       icon={Trash2}
                       disabled={!canEdit || pageCount <= 1}
                       onClick={() => onPageAction("delete", index)}
-                      className="h-7 w-8 rounded-none text-red-600"
+                      className={`h-7 w-8 rounded-none ${deleteTone}`}
                     />
                   </div>
                 )}

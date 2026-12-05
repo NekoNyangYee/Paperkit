@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
+import { Search, X } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return (
@@ -20,5 +21,50 @@ export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
       )}
       {...props}
     />
+  );
+}
+
+export function SearchInput({
+  value,
+  onValueChange,
+  className,
+  disabled,
+  ...props
+}: Omit<ComponentProps<"input">, "type" | "value" | "onChange"> & {
+  value: string;
+  onValueChange: (value: string) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="relative">
+      <Search
+        size={15}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
+      />
+      <Input
+        {...props}
+        ref={input}
+        type="search"
+        value={value}
+        disabled={disabled}
+        className={cn("pl-9 pr-8 [&::-webkit-search-cancel-button]:appearance-none", className)}
+        onChange={(event) => onValueChange(event.target.value)}
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label="검색어 지우기"
+          disabled={disabled}
+          className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-control text-stone-500 hover:bg-stone-100 focus-visible:outline-emerald-700"
+          onClick={() => {
+            onValueChange("");
+            input.current?.focus();
+          }}
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+    </div>
   );
 }

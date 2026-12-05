@@ -54,6 +54,8 @@ async fn signature_migration_preserves_existing_tools_and_documents() {
             assert_eq!(tools[0].id, "old-tool");
             assert_eq!(tools[0].input.content, "보존할 내용");
             assert_eq!(tools[0].created_at, 123);
+            assert_eq!(tools[0].size_bytes, "보존할 내용".len() as i64);
+            assert!(tools[0].input.file_name.is_none());
             assert_eq!(
                 db::get_document(conn, OWNER, &document.id)?
                     .input

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./palette.css";
 
 .release-notes {
   line-height: 1.75;
@@ -42,29 +43,29 @@
   margin-top: 0.25em;
 }
 .release-notes a {
-  color: #047857;
+  color: var(--color-emerald-700);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .release-notes code {
   border-radius: 4px;
-  background: #f5f5f4;
+  background: var(--color-stone-100);
   padding: 0.1em 0.3em;
   font-size: 0.9em;
 }
 .release-notes pre {
   overflow-x: auto;
   border-radius: 8px;
-  background: #f5f5f4;
+  background: var(--color-stone-100);
   padding: 0.75em;
 }
 .release-notes pre code {
   padding: 0;
 }
 .release-notes blockquote {
-  border-left: 3px solid #d6d3d1;
+  border-left: 3px solid var(--color-stone-300);
   padding-left: 1em;
-  color: #57534e;
+  color: var(--color-stone-600);
 }
 .release-notes table {
   display: block;
@@ -73,19 +74,19 @@
 }
 .release-notes th,
 .release-notes td {
-  border: 1px solid #d6d3d1;
+  border: 1px solid var(--color-stone-300);
   padding: 0.4em 0.7em;
   text-align: left;
 }
 .release-notes hr {
   margin: 1em 0;
-  border-color: #e7e5e4;
+  border-color: var(--color-stone-200);
 }
 
 :root {
   font-family: "Segoe UI", "Malgun Gothic", sans-serif;
-  color: #292524;
-  background: #f5f4f0;
+  color: var(--color-stone-800);
+  background: var(--color-workspace);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -137,14 +138,14 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   padding: 0.625rem 1rem;
   font-size: 0.875rem;
-  border: 1px solid #e7e5e4;
+  border: 1px solid var(--color-stone-200);
   cursor: pointer;
 }
 .dialog-button:focus-visible {
-  outline: 2px solid #047857;
+  outline: 2px solid var(--color-emerald-700);
   outline-offset: 3px;
 }
 .modal-overlay[data-state="open"] {
@@ -173,7 +174,7 @@ body {
   align-items: center;
   gap: 8px;
   padding-right: 12px;
-  border-right: 1px solid #e7e5e4;
+  border-right: 1px solid var(--color-stone-200);
 }
 
 .ribbon-command {
@@ -184,9 +185,9 @@ body {
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   font-size: 12px;
-  color: #44403c;
+  color: var(--color-stone-700);
   transition: background-color 150ms;
 }
 
@@ -201,11 +202,11 @@ body {
 }
 
 .ribbon-command:hover:not(:disabled) {
-  background: #ecfdf5;
+  background: var(--color-emerald-50);
 }
 
 .ribbon-command:focus-visible {
-  outline: 2px solid #047857;
+  outline: 2px solid var(--color-emerald-700);
   outline-offset: 2px;
 }
 

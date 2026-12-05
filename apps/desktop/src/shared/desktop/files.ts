@@ -1,7 +1,13 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { userErrorMessage, type ErrorContext } from "@/shared/lib/errors";
 
+export interface CloudDocument {
+  id: string;
+  sourceHash: string;
+  revision: number;
+}
 export interface FileInfo {
+  cloud?: CloudDocument;
   id: string;
   path: string;
   name: string;

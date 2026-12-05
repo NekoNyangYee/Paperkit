@@ -4,6 +4,7 @@ import { Archive, ChevronDown } from "lucide-react";
 import { useAuthStore } from "@/features/auth/model/auth-store";
 import { userErrorMessage } from "@/shared/lib/errors";
 import { Button } from "@/shared/ui/button";
+import { LoadingStatus } from "@/shared/ui/loading-status";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { useTools } from "../model/tool-store";
 import type { LibraryTool, ToolKind } from "../lib/api";
@@ -55,33 +56,35 @@ function AccountPicker({ kind, label, disabled, inline, onPick }: PickerProps) {
 
   const choices = (
     <>
-      {items.map((tool) => (
-        <button
-          key={tool.id}
-          type="button"
-          disabled={busy}
-          onClick={() => void pick(tool)}
-          className="flex w-full items-center gap-3 rounded-md p-2 text-left hover:bg-stone-100 focus-visible:outline-emerald-700"
-          aria-label={tool.name}
-        >
-          {(kind === "image" || kind === "signature") && (
-            <img
-              src={tool.content}
-              alt=""
-              className="size-10 shrink-0 rounded border border-stone-200 object-contain"
-            />
-          )}
-          <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">{tool.name}</span>
-            {(kind === "text" || kind === "watermark") && (
-              <span className="block truncate text-xs text-stone-500">{tool.content}</span>
+      {loading && <LoadingStatus>도구를 불러오는 중…</LoadingStatus>}
+      {!loading &&
+        items.map((tool) => (
+          <button
+            key={tool.id}
+            type="button"
+            disabled={busy}
+            onClick={() => void pick(tool)}
+            className="flex w-full items-center gap-3 rounded-md p-2 text-left hover:bg-stone-100 focus-visible:outline-emerald-700"
+            aria-label={tool.name}
+          >
+            {(kind === "image" || kind === "signature") && (
+              <img
+                src={tool.content}
+                alt=""
+                className="size-10 shrink-0 rounded border border-stone-200 object-contain"
+              />
             )}
-          </span>
-        </button>
-      ))}
-      {!items.length && !error && (
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-medium">{tool.name}</span>
+              {(kind === "text" || kind === "watermark") && (
+                <span className="block truncate text-xs text-stone-500">{tool.content}</span>
+              )}
+            </span>
+          </button>
+        ))}
+      {!loading && !items.length && !error && (
         <p role="status" className="p-2 text-xs text-stone-500">
-          {loading ? "도구를 불러오는 중…" : "이 종류로 보관한 도구가 없습니다."}
+          이 종류로 보관한 도구가 없습니다.
         </p>
       )}
       {(error || pickError) && (

@@ -1,6 +1,6 @@
 import { ActionButton } from "@/shared/ui/action-button";
-import { useEffect, useRef, useState } from "react";
-import SignaturePad from "signature_pad";
+import { useRef, useState } from "react";
+import { useSignatureCanvas } from "./use-signature-canvas";
 import { RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/shared/ui/dialog";
 import { userErrorMessage } from "@/shared/lib/errors";
@@ -11,7 +11,7 @@ import { toolPngBytes } from "@/features/library/lib/tool-image";
 import { DialogBreadcrumbs, type DialogCrumb } from "@/shared/ui/dialog-breadcrumbs";
 import { useConfirmDialog } from "@/shared/ui/confirm-dialog";
 import { useDialogClose } from "@/shared/ui/use-dialog-close";
-import { canvasContext, signaturePng } from "@/features/pdf-editor/lib/stamps/canvas";
+import { signaturePng } from "@/features/pdf-editor/lib/stamps/canvas";
 
 export function SignatureDialog({
   onClose,
@@ -32,57 +32,11 @@ export function SignatureDialog({
     title: "서명 초기화",
     description: "그린 서명을 지우고 다시 그릴까요?",
   });
-  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
-  const pad = useRef<SignaturePad | null>(null);
   const applying = useRef(false);
-  const [empty, setEmpty] = useState(true);
+  const { canvas, setCanvas, pad, empty, setEmpty } = useSignatureCanvas(applying);
   const [savedSignature, setSavedSignature] = useState<LibraryTool | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const element = canvas;
-    if (!element) return;
-    const instance = new SignaturePad(element, { minWidth: 1, maxWidth: 3, penColor: "#172033" });
-    pad.current = instance;
-    instance.addEventListener("endStroke", () => setEmpty(instance.isEmpty()));
-    let previousWidth = 0;
-    let previousHeight = 0;
-    const resize = () => {
-      if (applying.current) return;
-      const bounds = element.getBoundingClientRect();
-      const width = bounds.width || 600;
-      const height = bounds.height || width * 0.4;
-      if (width === previousWidth && height === previousHeight) return;
-      const data = instance.toData();
-      const scale = previousWidth ? width / previousWidth : 1;
-      const scaleY = previousHeight ? height / previousHeight : 1;
-      previousWidth = width;
-      previousHeight = height;
-      const ratio = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
-      element.width = Math.round(width * ratio);
-      element.height = Math.round(height * ratio);
-      canvasContext(element).setTransform(ratio, 0, 0, ratio, 0, 0);
-      instance.clear();
-      instance.fromData(
-        data.map((group) => ({
-          ...group,
-          points: group.points.map((point) => ({
-            ...point,
-            x: point.x * scale,
-            y: point.y * scaleY,
-          })),
-        })),
-      );
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-      instance.off();
-      pad.current = null;
-    };
-  }, [canvas]);
   return (
     <Dialog
       open={open}

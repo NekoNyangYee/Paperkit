@@ -7,6 +7,7 @@ import {
   isDesktop,
   synchronizeSelection,
   type FileInfo,
+  type CloudDocument,
   type SelectionSnapshot,
 } from "@/shared/desktop/files";
 import { readWorkspace, writeWorkspace, type TabView } from "@/shared/desktop/workspace";
@@ -50,7 +51,8 @@ interface AppStore {
   openFile: () => void;
   initialize: () => Promise<void>;
   changeOwner: (owner: string | null) => Promise<void>;
-  receive: (paths: string[], fromLibrary?: boolean) => Promise<void>;
+  receive: (paths: string[], fromLibrary?: CloudDocument | boolean) => Promise<void>;
+  bindCloud: (fileId: string, cloud: CloudDocument) => void;
   replaceFile: (paths: string[]) => Promise<void>;
   clear: () => Promise<void>;
   reportError: (cause: unknown) => void;
@@ -71,7 +73,12 @@ export const useFileStore = create<AppStore>((set, get) => {
       {
         version: 1,
         activeTabId,
-        tabs: tabs.map(({ id, file, view }) => ({ id, path: file?.path ?? null, view })),
+        tabs: tabs.map(({ id, file, view }) => ({
+          id,
+          path: file?.path ?? null,
+          view,
+          cloud: file?.cloud,
+        })),
       },
       owner,
     ).catch(() =>
@@ -128,7 +135,11 @@ export const useFileStore = create<AppStore>((set, get) => {
       tabNotice:
         "새 탭을 추가하려면 로그인해 주세요. 현재 문서를 닫으면 이 탭에서 다른 PDF를 열 수 있습니다.",
     });
-  const run = async (operation: "check" | "clear", paths: string[] = [], fromLibrary = false) => {
+  const run = async (
+    operation: "check" | "clear",
+    paths: string[] = [],
+    fromLibrary: CloudDocument | boolean = false,
+  ) => {
     if (!get().ready || useAuthStore.getState().busy) return;
     const activeFile = get().tabs.find((tab) => tab.id === get().activeTabId)?.file;
     if (operation === "check" && !canAddTab() && activeFile) {
@@ -145,6 +156,8 @@ export const useFileStore = create<AppStore>((set, get) => {
       if (scope === scopeRequest && get().scopeOwner === owner && get().revision === revision) {
         if (result.error) set({ phase: "error", error: result.error });
         else {
+          if (typeof fromLibrary === "object" && result.file)
+            result.file = { ...result.file, cloud: fromLibrary };
           apply(result, operation === "check");
           if (owner && operation === "check" && !fromLibrary && result.file)
             set({ lastImport: result.file });
@@ -167,6 +180,16 @@ export const useFileStore = create<AppStore>((set, get) => {
     error: null,
     persistenceError: null,
     ready: false,
+    bindCloud: (fileId, cloud) => {
+      const tab = get().tabs.find((item) => item.file?.id === fileId);
+      if (!tab?.file || tab.file.cloud) return;
+      const file = { ...tab.file, cloud };
+      set({
+        tabs: get().tabs.map((item) => (item === tab ? { ...item, file } : item)),
+        ...(get().file?.id === fileId ? { file } : {}),
+      });
+      persist();
+    },
     revision: 0,
     openedFileId: null,
     tabs: [initialTab],
@@ -312,9 +335,26 @@ export const useFileStore = create<AppStore>((set, get) => {
                 continue;
               }
               try {
+                let path = tab.path;
+                let cloud = tab.cloud;
+                if (cloud) {
+                  try {
+                    const { downloadDocument } = await import("@/features/library/lib/recovery");
+                    const latest = await downloadDocument(
+                      owner,
+                      cloud,
+                      path.split(/[\\/]/).pop() || "document.pdf",
+                    );
+                    path = latest.path;
+                    cloud = latest.cloud;
+                  } catch {
+                    // Offline restore uses the base revision of the copy on disk.
+                  }
+                  if (!current()) return;
+                }
                 const revision = get().revision + 1;
                 set({ revision });
-                const result = await inspectFile([tab.path], revision);
+                const result = await inspectFile([path], revision);
                 if (!current()) {
                   if (result.revision === revision && result.file)
                     void closeFile(result.file.id).catch(() => {});
@@ -327,7 +367,7 @@ export const useFileStore = create<AppStore>((set, get) => {
                 paths.add(result.file.path);
                 tabs.push({
                   id: tab.id,
-                  file: result.file,
+                  file: cloud ? { ...result.file, cloud } : result.file,
                   view: tab.view,
                 });
               } catch {

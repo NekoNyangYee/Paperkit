@@ -36,7 +36,7 @@ export function ModalFrame({
           event.preventDefault();
         }}
         className={cn(
-          "modal-content fixed left-1/2 top-[calc(50%+20px)] z-50 max-h-[calc(100dvh-64px)] overflow-auto -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-4 shadow-2xl outline-none",
+          "modal-content fixed left-1/2 top-[calc(50%+20px)] z-50 max-h-[calc(100dvh-64px)] overflow-auto -translate-x-1/2 -translate-y-1/2 rounded-panel bg-white p-panel shadow-none outline-none",
           alert && "w-[calc(100%_-_2rem)] max-w-md border border-stone-200 p-6",
           className,
         )}

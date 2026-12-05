@@ -430,6 +430,11 @@ fn native_load_render_navigate_cache_release_and_errors() {
         Err(PreviewError::TargetExists)
     ));
     let output = directory.join("edited.pdf");
+    let snapshot = engine.snapshot("edit".into(), 3).unwrap();
+    assert_eq!(
+        engine.snapshot("edit".into(), 2),
+        Err(PreviewError::StaleObject)
+    );
     let saved = engine
         .edit(
             "edit".into(),
@@ -440,6 +445,7 @@ fn native_load_render_navigate_cache_release_and_errors() {
         )
         .unwrap();
     assert!(!saved.dirty);
+    assert_eq!(snapshot, fs::read(&output).unwrap());
     assert_eq!(fs::read(&source).unwrap(), original);
     let reopened = engine.render("saved".into(), output, 0, 800).unwrap();
     assert_eq!(reopened.text.objects[0].text, "Hello PDF");

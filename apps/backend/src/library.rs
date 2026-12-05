@@ -143,13 +143,15 @@ fn tool_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryTool> {
             name: row.get(1)?,
             kind: row.get(2)?,
             content: row.get(3)?,
+            file_name: row.get(5)?,
         },
         created_at: row.get(4)?,
+        size_bytes: row.get(6)?,
     })
 }
 
 pub fn tools(conn: &Connection, owner: &str) -> Result<Vec<LibraryTool>> {
-    let mut stmt = conn.prepare("SELECT id,name,kind,content,created_at FROM library_tools WHERE owner_id=?1 ORDER BY created_at DESC,id")?;
+    let mut stmt = conn.prepare("SELECT id,name,kind,content,created_at,file_name,size_bytes FROM library_tools WHERE owner_id=?1 ORDER BY created_at DESC,id")?;
     let values = stmt
         .query_map([owner], tool_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -166,6 +168,14 @@ fn validate_tool(owner: &str, input: &ToolInput) -> Result<()> {
     }
     if input.content.trim().is_empty() {
         return Err(Error::Invalid("Tool content is required"));
+    }
+    if input.file_name.as_deref().is_some_and(|name| {
+        name.trim().is_empty()
+            || name.chars().count() > 255
+            || name.contains(['/', '\\'])
+            || name.chars().any(char::is_control)
+    }) {
+        return Err(Error::Invalid("Invalid file name"));
     }
     match input.kind.as_str() {
         "text" | "watermark"
@@ -206,21 +216,11 @@ pub fn create_tool(conn: &mut Connection, owner: &str, input: ToolInput) -> Resu
     if count >= 50 {
         return Err(Error::Invalid("At most 50 tools can be saved"));
     }
-    let tool = LibraryTool {
-        id: Uuid::new_v4().to_string(),
-        input,
-        created_at: now(),
-    };
-    tx.execute(
-        "INSERT INTO library_tools VALUES (?1,?2,?3,?4,?5,?6)",
-        params![
-            tool.id,
-            owner,
-            tool.input.name,
-            tool.input.kind,
-            tool.input.content,
-            tool.created_at
-        ],
+    let tool = tx.query_row(
+        "INSERT INTO library_tools (id,owner_id,name,kind,content,created_at,file_name) VALUES (?1,?2,?3,?4,?5,?6,?7)
+         RETURNING id,name,kind,content,created_at,file_name,size_bytes",
+        params![Uuid::new_v4().to_string(), owner, input.name, input.kind, input.content, now(), input.file_name],
+        tool_row,
     )?;
     tx.commit()?;
     Ok(tool)
@@ -234,7 +234,7 @@ pub fn update_tool(
 ) -> Result<LibraryTool> {
     let existing = conn
         .query_row(
-            "SELECT id,name,kind,content,created_at FROM library_tools WHERE id=?1 AND owner_id=?2",
+            "SELECT id,name,kind,content,created_at,file_name,size_bytes FROM library_tools WHERE id=?1 AND owner_id=?2",
             params![id, owner],
             tool_row,
         )
@@ -244,15 +244,12 @@ pub fn update_tool(
     if input.kind != existing.input.kind {
         return Err(Error::Invalid("Tool kind cannot be changed"));
     }
-    conn.execute(
-        "UPDATE library_tools SET name=?1,content=?2 WHERE id=?3 AND owner_id=?4",
-        params![input.name, input.content, id, owner],
-    )?;
-    Ok(LibraryTool {
-        id: existing.id,
-        input,
-        created_at: existing.created_at,
-    })
+    Ok(conn.query_row(
+        "UPDATE library_tools SET name=?1,content=?2,file_name=COALESCE(?5,CASE WHEN content=?2 THEN file_name END)
+         WHERE id=?3 AND owner_id=?4 RETURNING id,name,kind,content,created_at,file_name,size_bytes",
+        params![input.name, input.content, id, owner, input.file_name],
+        tool_row,
+    )?)
 }
 
 pub fn delete_tool(conn: &Connection, owner: &str, id: &str) -> Result<()> {

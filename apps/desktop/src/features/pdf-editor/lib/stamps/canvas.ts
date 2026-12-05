@@ -16,7 +16,20 @@ export function canvasPng(canvas: HTMLCanvasElement) {
 }
 
 // Crop transparent margins so every signature gets the same useful default size.
-export function signaturePng(canvas: HTMLCanvasElement) {
+export function signaturePng(strokes: HTMLCanvasElement, base?: HTMLImageElement | null) {
+  let canvas = strokes;
+  if (base) {
+    canvas = document.createElement("canvas");
+    canvas.width = strokes.width;
+    canvas.height = strokes.height;
+    const context = canvasContext(canvas);
+    // Match the centered object-contain preview before cropping the combined ink.
+    const scale = Math.min(canvas.width / base.naturalWidth, canvas.height / base.naturalHeight);
+    const w = base.naturalWidth * scale;
+    const h = base.naturalHeight * scale;
+    context.drawImage(base, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    context.drawImage(strokes, 0, 0);
+  }
   const { width, height } = canvas;
   const pixels = canvasContext(canvas).getImageData(0, 0, width, height).data;
   let left = width,

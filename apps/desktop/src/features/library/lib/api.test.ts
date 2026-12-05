@@ -70,6 +70,63 @@ it("does not replay a save after a connection failure", async () => {
   );
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+const logo = {
+  name: "logo",
+  kind: "image",
+  content:
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1cAAAAASUVORK5CYII=",
+  fileName: "원본 로고.png",
+};
+const legacyRejection =
+  "Failed to deserialize the JSON body into the target type: unknown field `fileName`, expected one of `name`, `kind`, `content`";
+
+it.each([
+  ["POST", "/library/tools"],
+  ["PUT", "/library/tools/logo-id"],
+])("saves the same PNG and tool name on an older server (%s)", async (method, path) => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(legacyRejection, { status: 422 }))
+    .mockResolvedValueOnce(
+      Response.json({ id: "logo-id", name: logo.name, content: logo.content }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  await expect(libraryRequest(path, { method, body: JSON.stringify(logo) })).resolves.toMatchObject(
+    {
+      id: "logo-id",
+      content: logo.content,
+    },
+  );
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(logo);
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+    kind: logo.kind,
+    name: logo.name,
+    content: logo.content,
+  });
+  expect(fetch.mock.calls[1][0]).toBe(fetch.mock.calls[0][0]);
+  expect(fetch.mock.calls[1][1].method).toBe(method);
+});
+
+it("keeps the source filename on servers that accept it", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(logo));
+  vi.stubGlobal("fetch", fetch);
+  await expect(
+    libraryRequest("/library/tools", { method: "POST", body: JSON.stringify(logo) }),
+  ).resolves.toEqual(logo);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(logo);
+});
+
+it("does not retry an image rejected for another reason", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response("Invalid content", { status: 422 }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(
+    libraryRequest("/library/tools", { method: "POST", body: JSON.stringify(logo) }),
+  ).rejects.toThrow(errorFallbacks.toolSave);
+  expect(fetch).toHaveBeenCalledOnce();
+});
 it("hides missing endpoints and malformed responses behind a usable fallback", async () => {
   const fetch = vi
     .fn()

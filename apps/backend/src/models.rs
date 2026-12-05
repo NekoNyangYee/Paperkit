@@ -43,6 +43,8 @@ pub struct ToolInput {
     pub name: String,
     pub kind: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -52,6 +54,7 @@ pub struct LibraryTool {
     #[serde(flatten)]
     pub input: ToolInput,
     pub created_at: i64,
+    pub size_bytes: i64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

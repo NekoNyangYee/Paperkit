@@ -11,11 +11,7 @@ import { IconButton } from "@/shared/ui/icon-button";
 import { MessageDialog } from "@/shared/ui/MessageDialog";
 import { ActionContextMenu, ContextMenuItem } from "@/shared/ui/context-menu";
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatSize } from "@/shared/lib/format-size";
 
 export function FileInput() {
   const area = useRef<HTMLElement>(null);

@@ -427,7 +427,7 @@ export function InlineTextEditor({
           whiteSpace: touched.current ? "pre-wrap" : "pre",
           overflowWrap: "anywhere",
           color: `rgba(${selected.color.slice(0, 3).join(",")},${selected.color[3] / 255})`,
-          caretColor: "#047857",
+          caretColor: "var(--color-emerald-700)",
           minHeight: "100%",
         }}
         className="w-full select-text border-0 bg-transparent p-0 outline-none selection:bg-emerald-200"

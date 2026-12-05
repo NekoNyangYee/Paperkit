@@ -1,4 +1,3 @@
-import { ShieldCheck } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { useState } from "react";
 import Markdown from "react-markdown";
@@ -10,12 +9,13 @@ export function PrivacyPolicy() {
   return (
     <>
       <Button
-        variant="ghost"
+        variant="link"
+        size="link"
         type="button"
-        className="cursor-pointer rounded text-xs text-stone-500 underline underline-offset-4 hover:text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
+        className="min-h-8 justify-start text-left underline"
         onClick={() => setOpen(true)}
       >
-        <ShieldCheck size={16} aria-hidden="true" /> 개인정보 처리방침
+        개인정보 처리방침
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex w-[min(92vw,760px)] flex-col overflow-hidden p-0">

@@ -105,7 +105,8 @@ pub async fn cache_library_pdf(
         .map_err(|_| "cache unavailable")?
         .join("library")
         .join(owner.to_string())
-        .join(id.to_string());
+        .join(id.to_string())
+        .join(format!("{:x}", Sha256::digest(bytes)));
     let path = directory.join(cache_name(name));
     write_copy(&directory, &path, bytes).map_err(|_| "cache write failed")?;
     Ok(path.to_string_lossy().into_owned())

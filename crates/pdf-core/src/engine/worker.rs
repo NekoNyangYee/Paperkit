@@ -20,7 +20,8 @@ pub(super) fn run(library: PathBuf, font_directory: PathBuf, receiver: Receiver<
     let mut caches: HashMap<String, super::session_cache::SessionCache> = HashMap::new();
     while let Ok(request) = receiver.recv() {
         let session_id = match &request {
-            Request::ExtractText { id, .. }
+            Request::Snapshot { id, .. }
+            | Request::ExtractText { id, .. }
             | Request::MaskPreview { id, .. }
             | Request::MaskedCopy { id, .. }
             | Request::CopyGraphic { id, .. }
@@ -42,6 +43,11 @@ pub(super) fn run(library: PathBuf, font_directory: PathBuf, receiver: Receiver<
             });
         let mut cache = caches.remove(&session_id).unwrap_or_default();
         match request {
+            Request::Snapshot {
+                revision, reply, ..
+            } => {
+                let _ = reply.send(history.snapshot(revision));
+            }
             Request::MaskedCopy {
                 revision,
                 masks,

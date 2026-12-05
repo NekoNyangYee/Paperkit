@@ -37,18 +37,23 @@ export function App() {
                   hidden={tab.id !== activeTabId}
                   className="h-full"
                 >
-                  <PdfPreview file={tab.file} active={tab.id === activeTabId && !changingAccount} />
+                  <PdfPreview
+                    key={`${scopeOwner}:${tab.file.id}`}
+                    file={tab.file}
+                    active={tab.id === activeTabId && !changingAccount}
+                  />
                 </div>
               ),
           )}
           {!(file && file.id === openedFileId) && (
             <main
+              data-workspace-scroll
               role="tabpanel"
               id={`panel-${activeTabId}`}
               aria-labelledby={`tab-${activeTabId}`}
-              className="flex min-h-full flex-col px-6 py-7 sm:px-12"
+              className="h-full overflow-x-hidden overflow-y-auto px-6 [scrollbar-gutter:stable_both-edges] sm:px-12"
             >
-              <LibraryHome />
+              <LibraryHome key={activeTabId} />
             </main>
           )}
         </div>

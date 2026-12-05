@@ -4,19 +4,22 @@ import {
   accountIsCurrent,
   onAccountChange,
 } from "@/features/auth/lib/account-scope";
-import { libraryRequest } from "../lib/api";
+import { libraryRequest, type LibraryDocument } from "../lib/api";
 import { useDocumentStatus } from "./document-status";
 import { UserFacingError, userErrorMessage } from "@/shared/lib/errors";
 
 // One successful registration per actual file-open, shared by StrictMode mounts,
 // tab activation and token rotations. Never persist guest metadata.
-const openings = new Map<string, Promise<void>>();
+const openings = new Map<string, Promise<LibraryDocument | undefined>>();
 const unsubscribe = onAccountChange(() => openings.clear());
 import.meta.hot?.dispose(() => {
   unsubscribe();
   openings.clear();
 });
-export function rememberDocument(owner: string, file: FileInfo): Promise<void> {
+export function rememberDocument(
+  owner: string,
+  file: FileInfo,
+): Promise<LibraryDocument | undefined> {
   const scope = captureAccount(owner);
   const key = JSON.stringify([scope.generation, owner, file.id, file.path, file.sizeBytes]);
   const previous = openings.get(key);
@@ -28,7 +31,7 @@ export function rememberDocument(owner: string, file: FileInfo): Promise<void> {
       );
     const bytes = await readImportPdf(file.id);
     if (!accountIsCurrent(scope)) return;
-    await libraryRequest(
+    return libraryRequest<LibraryDocument>(
       "/library/import",
       {
         method: "POST",
@@ -38,7 +41,7 @@ export function rememberDocument(owner: string, file: FileInfo): Promise<void> {
       owner,
     );
   })()
-    .then(() => {
+    .then((document) => {
       if (accountIsCurrent(scope))
         useDocumentStatus.setState((state) => ({
           owner,
@@ -46,6 +49,7 @@ export function rememberDocument(owner: string, file: FileInfo): Promise<void> {
           retry: null,
           revision: state.revision + 1,
         }));
+      return document;
     })
     .catch((cause) => {
       if (openings.get(key) === pending) openings.delete(key);
@@ -55,6 +59,7 @@ export function rememberDocument(owner: string, file: FileInfo): Promise<void> {
           error: userErrorMessage(cause, "library"),
           retry: () => void rememberDocument(owner, file),
         });
+      return undefined;
     });
   openings.set(key, pending);
   if (openings.size > 256) openings.delete(openings.keys().next().value!);

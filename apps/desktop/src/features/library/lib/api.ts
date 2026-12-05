@@ -22,8 +22,10 @@ export interface LibraryTool {
   kind: ToolKind;
   content: string;
   createdAt: number;
+  fileName?: string;
+  sizeBytes?: number;
 }
-export type NewTool = Pick<LibraryTool, "name" | "kind" | "content">;
+export type NewTool = Pick<LibraryTool, "name" | "kind" | "content" | "fileName">;
 
 export async function libraryRequest<T>(
   path: string,
@@ -48,7 +50,13 @@ export async function libraryRequest<T>(
       [
         init.signal,
         scope.signal,
-        AbortSignal.timeout(format === "pdf" || path === "/library/import" ? 60000 : 20000),
+        AbortSignal.timeout(
+          format === "pdf" ||
+            (init.headers &&
+              (init.headers as Record<string, string>)["Content-Type"] === "application/pdf")
+            ? 60000
+            : 20000,
+        ),
       ].filter((s): s is AbortSignal => !!s),
     ),
     redirect: "error",
@@ -105,6 +113,30 @@ export async function libraryRequest<T>(
     if (!sameOwner()) throw new UserFacingError("계정 정보를 다시 확인해 주세요.");
   }
   if (!response.ok) {
+    const savingTool =
+      (init.method === "POST" && path === "/library/tools") ||
+      (init.method === "PUT" && /^\/library\/tools\/[^/]+$/.test(path));
+    if (savingTool && response.status === 422 && typeof init.body === "string") {
+      // Earlier servers reject fileName in the JSON extractor, before any write.
+      const detail = await response.text().catch(() => "");
+      if (detail.includes("unknown field `fileName`")) {
+        const input: NewTool = JSON.parse(init.body);
+        if (input.fileName && sameOwner() && !options.signal?.aborted) {
+          delete input.fileName;
+          return libraryRequest<T>(path, { ...init, body: JSON.stringify(input) }, owner, format);
+        }
+      }
+    }
+    if (response.status === 404 && init.method === "DELETE" && /^\/documents\/[^/]+$/.test(path)) {
+      // A retried removal can find a document whose first DELETE already committed.
+      invalidateLibrary(owner, "documents");
+      return undefined as T;
+    }
+    if (response.status === 404 && read && path.endsWith("/recovery")) return null as T;
+    if (response.status === 409 && path.includes("/recovery/snapshot"))
+      throw new UserFacingError(
+        "다른 편집본이 서버에 있습니다. 현재 작업을 사본으로 저장한 뒤 문서함에서 최신 편집본을 여세요.",
+      );
     if (response.status === 401)
       throw new UserFacingError("계정 연결을 잠시 확인할 수 없어요. 잠시 후 다시 시도해 주세요.");
     if (response.status === 404 && !path.startsWith("/library/"))

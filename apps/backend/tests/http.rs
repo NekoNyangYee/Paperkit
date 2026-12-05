@@ -245,7 +245,7 @@ async fn toolbox_round_trips_large_images_and_prevents_cross_account_access() {
     let (_fixture, app) = fixture(120).await;
     let mut png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1cAAAAASUVORK5CYII=").unwrap();
     png.resize(280_000, 0);
-    let input = json!({"name":"로고","kind":"image","content":format!("data:image/png;base64,{}", STANDARD.encode(png))});
+    let input = json!({"name":"로고","kind":"image","fileName":"logo.webp","content":format!("data:image/png;base64,{}", STANDARD.encode(png))});
     let response = app
         .clone()
         .oneshot(request(
@@ -259,6 +259,8 @@ async fn toolbox_round_trips_large_images_and_prevents_cross_account_access() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let saved = json(response).await;
     assert_eq!(saved["content"], input["content"]);
+    assert_eq!(saved["sizeBytes"], 280_000);
+    assert_eq!(saved["fileName"], "logo.webp");
     let path = format!("/v1/library/tools/{}", saved["id"].as_str().unwrap());
     let mut other = request("DELETE", &path, None, true);
     other.headers_mut().insert(

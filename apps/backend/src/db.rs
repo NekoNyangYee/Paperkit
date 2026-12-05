@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/003_library.sql"),
     include_str!("../migrations/004_signature_tools.sql"),
     include_str!("../migrations/005_document_originals.sql"),
+    include_str!("../migrations/006_tool_metadata.sql"),
 ];
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
 

@@ -310,6 +310,20 @@ pub async fn save_masked_copy(
 }
 
 #[tauri::command]
+pub async fn edited_pdf_snapshot(
+    file_id: String,
+    revision: u64,
+    preview: State<'_, PreviewState>,
+) -> Result<tauri::ipc::Response, String> {
+    let engine = preview.0.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.snapshot(file_id, revision))
+        .await
+        .map_err(|_| "편집본을 읽지 못했습니다.".to_string())?
+        .map(tauri::ipc::Response::new)
+        .map_err(message)
+}
+
+#[tauri::command]
 pub async fn edit_document(
     file_id: String,
     revision: u64,

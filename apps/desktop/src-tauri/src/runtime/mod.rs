@@ -53,6 +53,7 @@ pub fn run() {
             reading::extract_page_text,
             reading::cancel_page_read,
             preview::edit_document,
+            preview::edited_pdf_snapshot,
             preview::save_masked_copy,
             preview::preview_text_masks,
             preview::list_fonts,

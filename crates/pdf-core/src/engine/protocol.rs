@@ -6,6 +6,11 @@ use crate::{
 };
 use std::{path::PathBuf, sync::mpsc::SyncSender};
 pub(super) enum Request {
+    Snapshot {
+        id: String,
+        revision: u64,
+        reply: SyncSender<Result<Vec<u8>, PreviewError>>,
+    },
     MaskedCopy {
         id: String,
         revision: u64,

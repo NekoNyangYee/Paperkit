@@ -541,7 +541,7 @@ export const TextPage = memo(function TextPage({
               x2={x}
               y1={0}
               y2={page.height}
-              stroke="#d946ef"
+              stroke="var(--color-fuchsia-500)"
               strokeWidth={1.5}
             />
           ))}
@@ -552,7 +552,7 @@ export const TextPage = memo(function TextPage({
               x2={page.width}
               y1={y}
               y2={y}
-              stroke="#d946ef"
+              stroke="var(--color-fuchsia-500)"
               strokeWidth={1.5}
             />
           ))}
