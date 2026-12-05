@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "${1:-}" == '--publish' ]] || {
-  printf '%s\n' 'This publishes Paperkit on dedicated HTTPS port 10000.' 'After reviewing the existing routes, run: bash deploy/funnel.sh --publish'
+  printf '%s\n' 'This publishes Paperkit on HTTPS port 443.' 'After reviewing the existing routes, run: bash deploy/funnel.sh --publish'
   exit 1
 }
 port=$(sed -n 's/^PROXY_PORT=\([0-9][0-9]*\)$/\1/p' .env)
@@ -16,15 +16,15 @@ tailscale funnel status
 tailscale serve status --json | python3 -c '
 import json, sys
 config = json.load(sys.stdin) or {}
-if "10000" in (config.get("TCP") or {}):
-    sys.exit("Port 10000 already has a listener. Review tailscale serve status before publishing.")
+if "443" in (config.get("TCP") or {}):
+    sys.exit("Port 443 already has a listener. Review tailscale serve status before publishing.")
 '
-printf '%s\n' 'Publishing a new HTTPS listener on port 10000.'
-read -r -p 'Type PUBLISH to expose Paperkit on HTTPS port 10000: ' answer
+printf '%s\n' 'Publishing a new HTTPS listener on port 443.'
+read -r -p 'Type PUBLISH to expose Paperkit on HTTPS port 443: ' answer
 [[ "$answer" == PUBLISH ]] || exit 1
 umask 077
 mkdir -p .cache/deploy
 tailscale funnel status --json > ".cache/deploy/funnel-before-$(date -u +%Y%m%dT%H%M%SZ).json"
-tailscale funnel --bg --https=10000 --set-path=/ "http://127.0.0.1:$port"
+tailscale funnel --bg --https=443 --set-path=/ "http://127.0.0.1:$port"
 tailscale funnel status
 printf '%s\n' 'Use the HTTPS URL above + /paperkit/healthz and /paperkit/v1/documents.'

@@ -103,7 +103,7 @@ def deploy(root, sha, run):
         if not port.isdigit():
             raise ValueError("Invalid proxy port")
         subprocess.run(["python3", str(root / "deploy/smoke.py"), f"http://127.0.0.1:{port}/paperkit"], check=True)
-        subprocess.run(["python3", str(root / "deploy/smoke.py"), "https://thkim.tail969319.ts.net:10000/paperkit"], check=True)
+        subprocess.run(["python3", str(root / "deploy/smoke.py"), "https://thkim.tail969319.ts.net/paperkit"], check=True)
         state = {"sha": sha, "workflowRun": run["html_url"]}
         pending = root / ".deploy-state.tmp"
         pending.write_text(json.dumps(state) + "\n")

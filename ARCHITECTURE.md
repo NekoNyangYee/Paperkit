@@ -139,4 +139,4 @@ PDFium 통합 검증에는 준비된 네이티브 리소스가 필요합니다. 
 
 앱 정보 컴포넌트는 네이티브 앱 시작 시 릴리즈를 확인합니다. 새 정식 버전이 있을 때만 i 버튼 아래 알림을 표시하며, 알림을 닫거나 버전 창에서 확인하면 해당 버전의 말풍선은 현재 화면 세션 동안 다시 표시하지 않습니다.
 
-Paperkit 운영 주소는 `https://thkim.tail969319.ts.net:10000/paperkit`입니다. 라즈베리 파이에서 `bash deploy/funnel.sh --publish`로 전용 HTTPS 포트 10000을 내부 Caddy 포트(기본 18080)에 연결합니다. 이미 사용 중인 포트라면 스크립트가 중단됩니다.
+Paperkit 운영 주소는 `https://thkim.tail969319.ts.net/paperkit`입니다. 라즈베리 파이에서 `bash deploy/funnel.sh --publish`로 HTTPS 포트 443을 내부 Caddy 포트(기본 18080)에 연결합니다. 이미 사용 중인 포트라면 스크립트가 중단됩니다.
