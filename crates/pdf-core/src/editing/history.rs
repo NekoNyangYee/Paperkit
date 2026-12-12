@@ -118,6 +118,7 @@ impl History {
                 self.saved = self.bytes.clone();
             }
             action @ (EditAction::Page { .. }
+            | EditAction::InsertOcrText { .. }
             | EditAction::ScaleText { .. }
             | EditAction::PasteGraphic { .. }
             | EditAction::PasteImage { .. }

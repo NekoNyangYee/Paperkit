@@ -8,6 +8,13 @@ import { SelectField } from "@/shared/ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "@/shared/ui/popover";
 import { useConfirmDialog } from "@/shared/ui/confirm-dialog";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  AiCorrectionProgress,
+  AiSparkles,
+  aiCorrectionButtonClass,
+  aiCorrectionLabel,
+} from "./AiCorrection";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { save, open } from "@tauri-apps/plugin-dialog";
@@ -59,6 +66,7 @@ import { usePageZoom } from "./usePageZoom";
 import { PageLoading } from "./PageLoading";
 import { ZoomSurface } from "./ZoomSurface";
 import { PageTextDialog } from "./PageTextDialog";
+import { readPage, type OcrRegion } from "../../lib/ensemble/read-page";
 import { TextPage } from "@/features/pdf-editor/components/text/TextPage";
 import { SizeControls } from "@/features/pdf-editor/components/controls/SizeControls";
 import { isTextInput } from "@/features/pdf-editor/lib/graphics/graphic-clipboard";
@@ -109,6 +117,14 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
   });
   const [stampDialog, setStampDialog] = useState<"watermark" | "signature" | null>(null);
   const [textPageIndex, setTextPageIndex] = useState<number | null>(null);
+  const [pickOcrRegion, setPickOcrRegion] = useState(false);
+  const [aiStep, setAiStep] = useState<1 | 2 | null>(null);
+  const aiPending = aiStep !== null;
+  const ocrAnchor = useRef<{ id: number; point: [number, number] } | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const aiRequest = useRef<AbortController | null>(null);
+  const restoreOcr = useRef<{ revision: number; region: OcrRegion; text: string } | null>(null);
+  useEffect(() => () => aiRequest.current?.abort(), [file.id]);
   const [pageIndex, setPageIndex] = useState(initialView?.pageIndex ?? 0);
   const [pageInput, setPageInput] = useState(String((initialView?.pageIndex ?? 0) + 1));
   const [pageInputError, setPageInputError] = useState<string | null>(null);
@@ -152,7 +168,11 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     composing,
   );
   const [editError, setEditError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ kind: MessageKind; text: string } | null>(null);
+  const [notice, setNotice] = useState<{
+    kind: MessageKind;
+    text: string;
+    ocrSelection?: TextSelection;
+  } | null>(null);
   const working = useRef(false);
   const fontPreparation = useRef(0);
   const preparingObject = useRef<{ id: number; request: number } | null>(null);
@@ -418,6 +438,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     const show = (result: PreviewPage) => {
       setLoadPercent(100);
       renderedLocation.current = location;
+      ocrAnchor.current = null;
       setPage(result);
       setSelected(null);
       if (!pendingSelection.current && !restoreSelection.current && !restoreBlock.current)
@@ -426,6 +447,54 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
       setBlockSize(null);
       setPageCount(result.pageCount);
       setEditState(result.state);
+      const ocr = restoreOcr.current;
+      if (ocr && result.state.revision >= ocr.revision) {
+        restoreOcr.current = null;
+        setAiStep(null);
+        const lines = ocr.text
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const [left, top, right, bottom] = ocr.region;
+        const objects = result.text.objects.filter(({ screenBounds }) => {
+          const center = screenBounds.reduce(
+            ([x, y], [nextX, nextY]) => [
+              x + nextX / screenBounds.length,
+              y + nextY / screenBounds.length,
+            ],
+            [0, 0],
+          );
+          const x = center[0] / result.width;
+          const y = center[1] / result.height;
+          return x >= left && x <= right && y >= top && y <= bottom;
+        });
+        const unspaced = (value: string) => value.replace(/\s+/g, "");
+        const ids = new Set(objects.map((object) => object.id));
+        const inside = (group: NonNullable<PreviewPage["text"]["groups"]>[number]) =>
+          group.kind === "paragraph" &&
+          !!group.canFlow &&
+          group.runs.every((item) => ids.has(item.object));
+        const groups = result.text.groups?.filter(inside) ?? [];
+        const exact = groups.find((group) => unspaced(group.text) === unspaced(ocr.text));
+        objects.reverse();
+        const first =
+          objects.find((object) => unspaced(object.text) === unspaced(lines[0] ?? "")) ??
+          objects.find((object) => lines.includes(object.text.trim()));
+        const group =
+          exact ??
+          (first &&
+            groups.find((candidate) => candidate.runs.some((item) => item.object === first.id)));
+        const grouped = group && groupSelection(group, result.text.objects);
+        const selection = lines.length === 1 ? first || grouped : grouped || first;
+        if (selection) {
+          setSelected(selection);
+          setDraft(selection.text);
+          setInlineEditing(true);
+        } else {
+          setAiError("추출한 글자는 삽입됐어요. 새 텍스트 박스를 직접 선택해 주세요.");
+        }
+      }
       const previous = restoreSelection.current;
       if (previous) {
         const object = result.text.objects.find(
@@ -525,6 +594,10 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                 setPageIndex(0);
                 setPageInput("1");
               } else setError(errorMessage(cause, "preview"));
+              if (!disposed && restoreOcr.current) {
+                restoreOcr.current = null;
+                setAiStep(null);
+              }
             }
           })
           .finally(() => {
@@ -579,7 +652,11 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
       return;
     if (object.editBlocked && object.fontChangeBlocked !== null && !object.group?.canFlow) {
       await choose(object);
-      setNotice({ kind: "warning", text: object.fontChangeBlocked ?? object.editBlocked });
+      setNotice({
+        kind: "warning",
+        text: object.fontChangeBlocked ?? object.editBlocked,
+        ocrSelection: object,
+      });
       return;
     }
     if (unsavedDraft && selected?.id !== object.id) {
@@ -766,6 +843,14 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
               destination: action.kind === "page" ? action.destination : undefined,
             },
       );
+      if (action.kind === "insertOcrText") {
+        autoCommitted.current = result.revision;
+        restoreOcr.current = {
+          revision: result.revision,
+          region: action.region,
+          text: action.text,
+        };
+      }
       setEditState(result);
       if (result.pageCount !== undefined) {
         setPageCount(result.pageCount);
@@ -999,14 +1084,15 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
 
   useEffect(() => {
     const guard = async () => {
-      if (working.current) throw new Error("문서 작업이 끝난 뒤 다시 시도해 주세요.");
+      if (working.current || aiRequest.current || restoreOcr.current)
+        throw new Error("문서 작업이 끝난 뒤 다시 시도해 주세요.");
       if (closeState.current.dirty) {
         const store = useFileStore.getState();
         const tab = store.tabs.find((tab) => tab.file?.id === file.id);
         if (tab) store.activateTab(tab.id);
         if (!(await confirmDiscard())) return false;
       }
-      return !working.current;
+      return !working.current && !aiRequest.current && !restoreOcr.current;
     };
     const removeExit = registerExitGuard(guard);
     const removeTab = registerTabCloseGuard(file.id, guard);
@@ -1018,7 +1104,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
 
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
-      if (closeState.current.dirty || working.current) {
+      if (closeState.current.dirty || working.current || aiRequest.current || restoreOcr.current) {
         event.preventDefault();
         event.returnValue = "";
       }
@@ -1029,7 +1115,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (!active || event.defaultPrevented) return;
+      if (!active || event.defaultPrevented || aiRequest.current || restoreOcr.current) return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"], [role="menu"]')) return;
       if (event.isComposing || composing.current) return;
       const typing =
@@ -1095,6 +1181,8 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     const available = (target: EventTarget | null) =>
       selected &&
       !busy &&
+      !aiRequest.current &&
+      !restoreOcr.current &&
       !loading &&
       !inlineEditing &&
       !unsavedDraft &&
@@ -1180,6 +1268,99 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     setDraft(value);
     void commitDraft(value);
   }
+  function toOcrRegion(points: number[][]): OcrRegion | null {
+    if (!page || points.length === 0) return null;
+    const xs = points.map(([x]) => x / page.width);
+    const ys = points.map(([, y]) => y / page.height);
+    const clamp = (value: number) => Math.max(0, Math.min(1, value));
+    const region: OcrRegion = [
+      clamp(Math.min(...xs)),
+      clamp(Math.min(...ys)),
+      clamp(Math.max(...xs)),
+      clamp(Math.max(...ys)),
+    ];
+    return region.every(Number.isFinite) && region[2] > region[0] && region[3] > region[1]
+      ? region
+      : null;
+  }
+
+  async function extractAiRegion(region: OcrRegion) {
+    if (!editingEnabled || !page || loading || working.current || aiRequest.current || unsavedDraft)
+      return;
+    setNotice(null);
+    setTextPageIndex(null);
+    setPickOcrRegion(false);
+    setAiError(null);
+    setAiStep(1);
+    const controller = new AbortController();
+    aiRequest.current = controller;
+    let committed = false;
+    try {
+      const result = await readPage({
+        fileId: file.id,
+        pageIndex,
+        revision: editState.revision,
+        forceOcr: true,
+        region,
+        signal: controller.signal,
+      });
+      const original = result.text.trim();
+      if (!original) {
+        setAiError(
+          "이 영역에서 글자를 읽지 못했어요. 글자만 포함하도록 영역을 다시 선택해 주세요.",
+        );
+        return;
+      }
+      setAiStep(2);
+      let text = original;
+      if (Array.from(original).length <= 400) {
+        try {
+          text =
+            (await invoke<string>("suggest_ocr_correction", { text: original })).trim() || original;
+        } catch {
+          // The optional model can be offline. OCR is still ready to edit.
+        }
+      }
+      if (controller.signal.aborted) return;
+      committed = !!(await run(
+        { kind: "insertOcrText", page: pageIndex, region, inkRegion: result.inkRegion, text },
+        editState.revision,
+      ));
+    } catch (cause) {
+      if (!controller.signal.aborted) setAiError(errorMessage(cause, "extract"));
+    } finally {
+      if (aiRequest.current === controller) {
+        aiRequest.current = null;
+        if (!committed) setAiStep(null);
+      }
+    }
+  }
+
+  function openAi(target = selected) {
+    const anchor = ocrAnchor.current;
+    const lines = target?.group?.screenBounds;
+    const clickedLine =
+      lines && anchor && anchor.id === target?.id
+        ? lines.find((line) => {
+            const xs = line.map(([x]) => x);
+            const ys = line.map(([, y]) => y);
+            const [x, y] = anchor.point;
+            return (
+              x >= Math.min(...xs) - 2 &&
+              x <= Math.max(...xs) + 2 &&
+              y >= Math.min(...ys) - 2 &&
+              y <= Math.max(...ys) + 2
+            );
+          })
+        : undefined;
+    const region = target ? toOcrRegion(clickedLine ?? lines?.flat() ?? target.screenBounds) : null;
+    if (region) void extractAiRegion(region);
+    else {
+      setPickOcrRegion(true);
+      setTextPageIndex(pageIndex);
+    }
+  }
+
   const basicTools = (
     <div className="ribbon-group" role="group" aria-label="기본 기능">
       <Button
@@ -1191,6 +1372,19 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
         <FileText size={16} />
         글자 추출
       </Button>
+      {editingEnabled && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy || loading || !page || unsavedDraft}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => openAi()}
+          className={aiCorrectionButtonClass}
+        >
+          <AiSparkles />
+          {aiCorrectionLabel}
+        </Button>
+      )}
       <Button
         variant="ghost"
         size="sm"
@@ -1227,7 +1421,24 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
   const message = active ? (failure ?? notice?.text ?? pageWarning) : null;
 
   return (
-    <main className="flex h-full select-none overflow-hidden">
+    <main className="flex h-full select-none overflow-hidden" inert={aiPending}>
+      {active &&
+        aiStep !== null &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] grid place-items-center bg-white/40 backdrop-blur-md">
+            <AiCorrectionProgress step={aiStep} />
+          </div>,
+          document.body,
+        )}
+      {active && aiError && (
+        <div
+          role="alert"
+          className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-panel border border-amber-300 bg-white px-4 py-2 text-sm shadow-sm"
+        >
+          <span>{aiError}</span>
+          <IconButton icon={X} label="AI 알림 닫기" onClick={() => setAiError(null)} />
+        </div>
+      )}
       {discardDialog}
       {resetDialog.dialog}
       {signedEditDialog.dialog}
@@ -1248,7 +1459,31 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
           fileId={file.id}
           revision={editState.revision}
           pageIndex={textPageIndex}
-          onClose={() => setTextPageIndex(null)}
+          image={page?.pageIndex === textPageIndex ? page.imageUrl : undefined}
+          pickRegion={pickOcrRegion}
+          boxes={
+            page?.pageIndex === textPageIndex
+              ? [
+                  ...page.text.objects
+                    .filter((object) => object.editBlocked)
+                    .map((object) => object.screenBounds),
+                  ...(page.text.graphics ?? [])
+                    .filter((graphic) => graphic.kind === "image" || graphic.kind === "form")
+                    .map((graphic) => graphic.screenBounds),
+                ]
+                  .map(toOcrRegion)
+                  .filter((region): region is OcrRegion => region !== null)
+              : []
+          }
+          onAiRegion={
+            editingEnabled && page?.pageIndex === textPageIndex
+              ? (region) => void extractAiRegion(region)
+              : undefined
+          }
+          onClose={() => {
+            setTextPageIndex(null);
+            setPickOcrRegion(false);
+          }}
         />
       )}
       <LoginRequiredDialog
@@ -1875,6 +2110,16 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
         <MessageDialog
           message={discardOpen || stampDialog || textPageIndex !== null ? null : message}
           kind={failure ? "error" : (notice?.kind ?? "warning")}
+          action={
+            !failure && !unsavedDraft && notice?.ocrSelection
+              ? {
+                  label: aiCorrectionLabel,
+                  run: () => openAi(notice.ocrSelection),
+                  icon: <AiSparkles />,
+                  className: aiCorrectionButtonClass,
+                }
+              : undefined
+          }
           onDismiss={() => {
             setEditError(null);
             setNotice(null);
@@ -2001,6 +2246,9 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                     onResize={setBlockSize}
                     inlineEditing={inlineEditing}
                     onBeginEdit={beginTextEdit}
+                    onOcrAnchor={(id, point) => {
+                      ocrAnchor.current = { id, point };
+                    }}
                     onMove={moveText}
                     onDelete={deleteText}
                     draft={draft}

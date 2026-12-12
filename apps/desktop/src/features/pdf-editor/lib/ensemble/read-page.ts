@@ -1,16 +1,20 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { UserFacingError } from "@/shared/lib/errors";
 
+export type OcrRegion = [number, number, number, number];
+
 export interface ReadPageResult {
   text: string;
   source: "pdfium" | "tesseract";
   confidence?: number;
+  inkRegion?: OcrRegion;
 }
 export interface ReadPageOptions {
   fileId: string;
   revision: number;
   pageIndex: number;
   forceOcr?: boolean;
+  region?: OcrRegion;
   signal: AbortSignal;
   onProgress?: (progress: number) => void;
 }
@@ -39,6 +43,7 @@ export async function readPage(options: ReadPageOptions): Promise<ReadPageResult
       revision,
       pageIndex,
       forceOcr: !!options.forceOcr,
+      ...(options.region ? { region: options.region } : {}),
       onProgress: progress,
     });
     signal.throwIfAborted();
@@ -56,6 +61,19 @@ export async function readPage(options: ReadPageOptions): Promise<ReadPageResult
       )
     ) {
       throw new UserFacingError("페이지 글자를 읽지 못했어요. 다시 시도해 주세요.");
+    }
+    const ink = result.inkRegion;
+    if (
+      ink &&
+      (!Array.isArray(ink) ||
+        ink.length !== 4 ||
+        ink.some(
+          (coordinate) => !Number.isFinite(coordinate) || coordinate < 0 || coordinate > 1,
+        ) ||
+        ink[0] >= ink[2] ||
+        ink[1] >= ink[3])
+    ) {
+      delete result.inkRegion;
     }
     return result;
   } finally {

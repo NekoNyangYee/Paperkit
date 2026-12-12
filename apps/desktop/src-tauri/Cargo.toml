@@ -14,6 +14,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-store = "2"
 pdf-core.workspace = true
 serde.workspace = true
+serde_json = "1"
 base64 = "0.22"
 reqwest = { version = "0.13", features = ["blocking"] }
 sha2 = "0.10"

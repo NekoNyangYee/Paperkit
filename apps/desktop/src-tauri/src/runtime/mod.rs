@@ -51,6 +51,7 @@ pub fn run() {
             files::clear_selection,
             preview::render_selected_page,
             reading::extract_page_text,
+            reading::suggest_ocr_correction,
             reading::cancel_page_read,
             preview::edit_document,
             preview::edited_pdf_snapshot,

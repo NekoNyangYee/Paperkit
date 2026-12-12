@@ -40,6 +40,7 @@ export const TextPage = memo(function TextPage({
   onComposition,
   inlineEditing,
   onBeginEdit,
+  onOcrAnchor,
   onMove,
   onDelete,
   blockSize,
@@ -61,14 +62,25 @@ export const TextPage = memo(function TextPage({
   onComposition: (value: boolean) => void;
   inlineEditing: boolean;
   onBeginEdit: (object: TextSelection) => void;
+  onOcrAnchor?: (id: number, point: [number, number]) => void;
   onMove: (dx: number, dy: number, target?: TextSelection) => void | Promise<boolean>;
   onDelete: (target: TextSelection) => void;
   blockSize: { width: number; height: number } | null;
   onResize: (size: { width: number; height: number }) => void;
   onGraphicEdit?: (action: EditAction) => Promise<boolean>;
 }) {
+  const surface = useRef<HTMLDivElement>(null);
   const point = useRef<{ x: number; y: number } | null>(null);
   const lastClick = useRef<{ id: number; x: number; y: number; time: number } | null>(null);
+  const captureOcrAnchor = (object: TextSelection, event: React.MouseEvent) => {
+    const area = surface.current?.getBoundingClientRect();
+    if (area?.width && area.height) {
+      onOcrAnchor?.(object.id, [
+        ((event.clientX - area.left) * page.width) / area.width,
+        ((event.clientY - area.top) * page.height) / area.height,
+      ]);
+    }
+  };
   const clickText = (object: TextSelection, event: React.MouseEvent) => {
     event.stopPropagation();
     if (suppressClick.current) {
@@ -76,6 +88,7 @@ export const TextPage = memo(function TextPage({
       return;
     }
     if (disabled) return;
+    captureOcrAnchor(object, event);
     point.current = { x: event.clientX, y: event.clientY };
     const previous = lastClick.current;
     lastClick.current = {
@@ -328,7 +341,8 @@ export const TextPage = memo(function TextPage({
     ? Math.max(...selected.bounds.map((p) => p[1])) - Math.min(...selected.bounds.map((p) => p[1]))
     : 0;
   const scale = pdfHeight > 0 ? (Math.max(...ys) - Math.min(...ys)) / pdfHeight : 1;
-  const autoWidth = !!selected?.group?.canFlow && blockSize === null;
+  const autoWidth =
+    !!selected && (!selected.group || !!selected.group.canFlow) && blockSize === null;
   const measured = inlineEditing && editorSize?.key === fontReadyKey ? editorSize : null;
   const width =
     autoWidth && measured
@@ -342,7 +356,19 @@ export const TextPage = memo(function TextPage({
       : blockSize
         ? blockSize.height * scale
         : originalHeight;
-  const groups = mode === "object" ? [] : (page.text.groups ?? []).filter((g) => g.kind === mode);
+  const objectsById = new Map(page.text.objects.map((object) => [object.id, object]));
+  const groups = (page.text.groups ?? []).filter((group) => {
+    if (group.kind !== mode) return false;
+    if (group.canFlow || group.canChangeFont || !group.editBlocked) return true;
+    const sources = group.runs.map((run) => objectsById.get(run.object));
+    const editable = (object: PreviewPage["text"]["objects"][number] | undefined) =>
+      object?.editBlocked === null && object.fontChangeBlocked === null;
+    // A table boundary or a blocked neighbour must not hide existing editable objects.
+    return !(
+      sources.some(editable) &&
+      (group.uncertain || sources.some((object) => !editable(object)))
+    );
+  });
   const groupedObjects = new Set(groups.flatMap((g) => g.runs.map((r) => r.object)));
   const targets: TextSelection[] = [
     ...groups
@@ -463,6 +489,7 @@ export const TextPage = memo(function TextPage({
   }
   return (
     <div
+      ref={surface}
       className="relative mx-auto select-none bg-white shadow-lg"
       style={{ width: page.width, height: page.height }}
     >
@@ -701,7 +728,10 @@ export const TextPage = memo(function TextPage({
                     onDoubleClick={(event) => {
                       event.stopPropagation();
                       point.current = { x: event.clientX, y: event.clientY };
-                      if (!disabled) onBeginEdit(object);
+                      if (!disabled) {
+                        captureOcrAnchor(object, event);
+                        onBeginEdit(object);
+                      }
                     }}
                     onKeyDown={(event) => {
                       if (!disabled && (event.key === "Enter" || event.key === " ")) {
@@ -762,7 +792,10 @@ export const TextPage = memo(function TextPage({
             }}
             onDoubleClick={(event) => {
               point.current = { x: event.clientX, y: event.clientY };
-              if (!disabled) onBeginEdit(selected);
+              if (!disabled) {
+                captureOcrAnchor(selected, event);
+                onBeginEdit(selected);
+              }
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !disabled) {

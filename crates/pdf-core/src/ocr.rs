@@ -1,6 +1,6 @@
 //! Local OCR runs outside the PDFium worker so recognition never holds a PDF handle.
 use std::{
-    io::{Read, Write},
+    io::{Cursor, Read, Write},
     path::Path,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -19,6 +19,8 @@ pub enum OcrError {
 pub struct Recognition {
     pub text: String,
     pub confidence: f32,
+    pub ink_region: Option<Region>,
+    ink: Option<[u32; 4]>,
 }
 
 pub fn recognize(
@@ -27,12 +29,107 @@ pub fn recognize(
     cancelled: &AtomicBool,
     progress: impl Fn(u8),
 ) -> Result<Recognition, OcrError> {
+    recognize_with_layout(directory, png, cancelled, progress, false)
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub struct Region(pub [f32; 4]);
+
+impl Region {
+    pub(crate) fn pixels(self, width: u32, height: u32) -> Option<[u32; 4]> {
+        let [left, top, right, bottom] = self.0;
+        if self.0.iter().any(|value| !(0.0..=1.0).contains(value)) || right <= left || bottom <= top
+        {
+            return None;
+        }
+        let area = [
+            (left * width as f32).floor() as u32,
+            (top * height as f32).floor() as u32,
+            ((right * width as f32).ceil() as u32).min(width),
+            ((bottom * height as f32).ceil() as u32).min(height),
+        ];
+        (area[2] - area[0] >= 4 && area[3] - area[1] >= 4).then_some(area)
+    }
+}
+
+pub fn recognize_region(
+    directory: &Path,
+    png: &[u8],
+    region: Region,
+    cancelled: &AtomicBool,
+    progress: impl Fn(u8),
+) -> Result<Recognition, OcrError> {
+    let mut reader = png::Decoder::new(Cursor::new(png))
+        .read_info()
+        .map_err(|_| OcrError::Failed)?;
+    let mut pixels = vec![0; reader.output_buffer_size().ok_or(OcrError::Failed)?];
+    let info = reader
+        .next_frame(&mut pixels)
+        .map_err(|_| OcrError::Failed)?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(OcrError::Failed);
+    }
+    let [left, top, right, bottom] = region
+        .pixels(info.width, info.height)
+        .ok_or(OcrError::Failed)?;
+    // A white margin helps Tesseract segment text that touches the selected edges.
+    const MARGIN: usize = 12;
+    let width = (right - left) as usize + 2 * MARGIN;
+    let height = (bottom - top) as usize + 2 * MARGIN;
+    let mut cropped = vec![255; width * height * 4];
+    for (row, y) in (top..bottom).enumerate() {
+        let start = (y * info.width + left) as usize * 4;
+        let target = ((row + MARGIN) * width + MARGIN) * 4;
+        let len = (right - left) as usize * 4;
+        cropped[target..target + len].copy_from_slice(&pixels[start..start + len]);
+    }
+    let mut image = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut image, width as u32, height as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_compression(png::Compression::Fast);
+        let mut writer = encoder.write_header().map_err(|_| OcrError::Failed)?;
+        writer
+            .write_image_data(&cropped)
+            .map_err(|_| OcrError::Failed)?;
+    }
+    let mut result = recognize_with_layout(directory, &image, cancelled, progress, true)?;
+    result.ink_region = result.ink.and_then(|[x0, y0, x1, y1]| {
+        // OCR measures inside the padded crop. Convert back to the page and
+        // leave two pixels around the glyphs for antialiasing and descenders.
+        let margin = MARGIN as u32;
+        let bounds = [
+            left + x0.saturating_sub(margin + 2).min(right - left),
+            top + y0.saturating_sub(margin + 2).min(bottom - top),
+            left + x1.saturating_sub(margin - 2).min(right - left),
+            top + y1.saturating_sub(margin - 2).min(bottom - top),
+        ];
+        (bounds[2] >= bounds[0] + 4 && bounds[3] >= bounds[1] + 4).then(|| {
+            Region([
+                bounds[0] as f32 / info.width as f32,
+                bounds[1] as f32 / info.height as f32,
+                bounds[2] as f32 / info.width as f32,
+                bounds[3] as f32 / info.height as f32,
+            ])
+        })
+    });
+    Ok(result)
+}
+
+fn recognize_with_layout(
+    directory: &Path,
+    png: &[u8],
+    cancelled: &AtomicBool,
+    progress: impl Fn(u8),
+    region: bool,
+) -> Result<Recognition, OcrError> {
     let deadline = Instant::now() + Duration::from_secs(90);
+    let (primary, fallback) = if region { ("6", "11") } else { ("3", "6") };
     progress(10);
-    let mut result = pass(directory, png, "3", cancelled, deadline)?;
+    let mut result = pass(directory, png, primary, cancelled, deadline)?;
     if result.text.is_empty() || result.confidence < 65.0 {
         progress(70);
-        let alternate = pass(directory, png, "6", cancelled, deadline)?;
+        let alternate = pass(directory, png, fallback, cancelled, deadline)?;
         if !alternate.text.is_empty()
             && (result.text.is_empty() || alternate.confidence > result.confidence)
         {
@@ -138,6 +235,7 @@ fn parse_tsv(tsv: &str) -> Result<Recognition, OcrError> {
     let mut previous = None;
     let mut sum = 0.0;
     let mut words = 0;
+    let mut ink: Option<[u32; 4]> = None;
     for row in rows.filter(|row| row.starts_with("5\t")) {
         let fields: Vec<_> = row.splitn(12, '\t').collect();
         if fields.len() != 12 {
@@ -164,6 +262,16 @@ fn parse_tsv(tsv: &str) -> Result<Recognition, OcrError> {
         }
         previous = Some(key);
         text.push_str(word);
+        let number = |index: usize| fields[index].parse::<u32>().map_err(|_| OcrError::Failed);
+        let (x, y, width, height) = (number(6)?, number(7)?, number(8)?, number(9)?);
+        if width > 0 && height > 0 {
+            let right = x.checked_add(width).ok_or(OcrError::Failed)?;
+            let bottom = y.checked_add(height).ok_or(OcrError::Failed)?;
+            ink = Some(match ink {
+                Some([l, t, r, b]) => [l.min(x), t.min(y), r.max(right), b.max(bottom)],
+                None => [x, y, right, bottom],
+            });
+        }
         sum += confidence;
         words += 1;
     }
@@ -172,6 +280,8 @@ fn parse_tsv(tsv: &str) -> Result<Recognition, OcrError> {
     }
     Ok(Recognition {
         text,
+        ink,
+        ink_region: None,
         confidence: if words == 0 { 0.0 } else { sum / words as f32 },
     })
 }

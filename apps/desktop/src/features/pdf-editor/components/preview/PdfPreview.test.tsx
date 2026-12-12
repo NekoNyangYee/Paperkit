@@ -21,10 +21,19 @@ vi.mock("@/features/auth/model/auth-store", async (importOriginal) => ({
 // Domain tests stub the modal boundary; MessageDialog.test covers real focus/response behavior.
 vi.mock("@/shared/ui/MessageDialog", () => ({
   useDiscardDialog: () => ({ confirm: mocks.confirm, dialog: null }),
-  MessageDialog: ({ message, onRetry }: { message: string | null; onRetry?: () => void }) =>
+  MessageDialog: ({
+    message,
+    onRetry,
+    action,
+  }: {
+    message: string | null;
+    onRetry?: () => void;
+    action?: { label: string; run: () => void };
+  }) =>
     message ? (
       <div role="alert">
         {message}
+        {action && <button onClick={action.run}>{action.label}</button>}
         {onRetry && <button onClick={onRetry}>다시 시도</button>}
       </div>
     ) : null,
@@ -1519,17 +1528,58 @@ it("keeps rejected block input with no selection mode switch", async () => {
   expect(screen.queryByRole("button", { name: "텍스트 선택: Hello" })).toBeNull();
 });
 
-it("marks uncertain groups read-only while retaining explicit object selection", async () => {
-  mocks.invoke.mockImplementation(async (command, args) =>
-    command === "render_selected_page" ? groupedPage(args.pageIndex, args.width, true) : undefined,
-  );
-  render(<PdfPreview file={file} />);
-  await enableEditing();
-  fireEvent.doubleClick(await screen.findByRole("button", { name: "블록 선택: Hello World" }));
-  expect(screen.queryByRole("textbox", { name: "내용" })).toBeNull();
-  expect(screen.getByText(/열 또는 셀 경계가 불확실/, { selector: "span" })).toBeTruthy();
-  expect((screen.getByRole("button", { name: "적용" }) as HTMLButtonElement).disabled).toBe(true);
-});
+it.each([true, false])(
+  "reuses editable PDF objects in a blocked group (uncertain=%s)",
+  async (uncertain) => {
+    mocks.invoke.mockImplementation(async (command, args) => {
+      if (command === "render_selected_page") {
+        const view = groupedPage(args.pageIndex, args.width, uncertain);
+        return {
+          ...view,
+          text: {
+            ...view.text,
+            objects: [
+              view.text.objects[0],
+              {
+                ...view.text.objects[1],
+                editBlocked: "기존 객체 편집 제한",
+                fontChangeBlocked: "기존 객체 편집 제한",
+              },
+            ],
+            groups: view.text.groups.map((group) => ({
+              ...group,
+              canFlow: false,
+              canChangeFont: false,
+              editBlocked: "문단 편집 제한",
+            })),
+          },
+        };
+      }
+      if (command === "editing_background") return "data:image/png;base64,AA==";
+      if (command === "edit_document")
+        return { revision: 1, dirty: true, canUndo: true, canRedo: false };
+    });
+    render(<PdfPreview file={file} />);
+    await enableEditing();
+    const original = await screen.findByRole("button", { name: "텍스트 선택: Hello" });
+    const neighbour = screen.getByRole("button", { name: "텍스트 선택: World" });
+    expect(original.getAttribute("data-editability")).toBe("editable");
+    expect(neighbour.getAttribute("data-editability")).toBe("blocked");
+    expect(screen.queryByRole("button", { name: "블록 선택: Hello World" })).toBeNull();
+    fireEvent.doubleClick(original);
+    fireEvent.input(await screen.findByRole("textbox", { name: "내용" }), {
+      target: { textContent: "Hallo" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "적용" }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("edit_document", {
+        fileId: file.id,
+        revision: 0,
+        action: { kind: "replace", page: 0, object: 0, text: "Hallo" },
+      }),
+    );
+  },
+);
 
 it("switches from text selection to recognized graphics without a text hit layer", async () => {
   mocks.invoke.mockImplementation(async (command, args) => {
@@ -2390,4 +2440,87 @@ it("releases cached page content when the document closes", async () => {
       ([cmd, args]) => cmd === "render_selected_page" && args.width === 1600,
     ),
   ).toHaveLength(2);
+});
+
+it("shows both AI steps and uses only the clicked line before opening a fitted editor", async () => {
+  let revision = 0;
+  type OcrResponse = { text: string; source: string; confidence: number };
+  let resolveExtraction!: (result: OcrResponse) => void;
+  const extraction = new Promise<OcrResponse>((resolve) => {
+    resolveExtraction = resolve;
+  });
+  let rejectCorrection!: (reason: string) => void;
+  const correction = new Promise<string>((_, reject) => {
+    rejectCorrection = reject;
+  });
+  const nextLine = object.screenBounds.map(([x, y]) => [x, y + 70]);
+  mocks.invoke.mockImplementation(async (command, args) => {
+    if (command === "render_selected_page") {
+      const view = groupedPage(args.pageIndex, args.width);
+      if (revision) {
+        return {
+          ...view,
+          state: { revision, dirty: true, canUndo: true, canRedo: false },
+          text: { objects: [{ ...object, id: 4, text: "인식된 글자" }], warning: null },
+        };
+      }
+      return {
+        ...view,
+        text: {
+          ...view.text,
+          groups: view.text.groups.map((group) => ({
+            ...group,
+            screenBounds: [object.screenBounds, nextLine],
+            canChangeFont: false,
+            canFlow: false,
+            editBlocked: "복잡한 경계",
+          })),
+        },
+      };
+    }
+    if (command === "extract_page_text") return extraction;
+    if (command === "suggest_ocr_correction") return correction;
+    if (command === "edit_document")
+      return { revision: ++revision, dirty: true, canUndo: true, canRedo: false };
+  });
+  render(<PdfPreview file={file} />);
+  await enableEditing("paragraph");
+  const block = await screen.findByRole("button", { name: "블록 선택: Hello World" });
+  await waitFor(() => expect(block.getAttribute("aria-disabled")).toBe("false"));
+  const surface = block.closest("svg")!.parentElement!;
+  const { height } = page(0, 1600);
+  vi.spyOn(surface, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    width: 1600,
+    height,
+    right: 1600,
+    bottom: height,
+    toJSON: () => ({}),
+  });
+  fireEvent.doubleClick(block, { clientX: 150, clientY: 280 });
+  const warning = await screen.findByText(/이 블록은 서식이나 경계가 복잡합니다/);
+  fireEvent.click(within(warning).getByRole("button", { name: "AI 텍스트 추출" }));
+  expect(await screen.findByText("1/2 글자를 추출하고 있어요…")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: /페이지 글자/ })).toBeNull();
+  expect(mocks.invoke).toHaveBeenCalledWith(
+    "extract_page_text",
+    expect.objectContaining({
+      forceOcr: true,
+      pageIndex: 0,
+      region: [80 / 1600, 256 / height, 400 / 1600, 320 / height],
+    }),
+  );
+  await act(async () =>
+    resolveExtraction({ text: "인식된 글자", source: "tesseract", confidence: 72 }),
+  );
+  expect(await screen.findByText("2/2 맞춤법·띄어쓰기를 보정하고 있어요…")).toBeTruthy();
+  expect(screen.queryByText("1/2 글자를 추출하고 있어요…")).toBeNull();
+  await act(async () => rejectCorrection("로컬 LLM에 연결하지 못했어요."));
+  expect((await screen.findByRole("textbox", { name: "내용" })).textContent).toBe("인식된 글자");
+  expect(screen.queryByText("2/2 맞춤법·띄어쓰기를 보정하고 있어요…")).toBeNull();
+  expect(parseFloat(screen.getByTestId("inline-block").style.width)).toBeLessThan(800);
+  expect(screen.queryByRole("dialog", { name: /페이지 글자/ })).toBeNull();
 });

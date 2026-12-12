@@ -46,6 +46,13 @@ pub struct EditState {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum EditAction {
+    InsertOcrText {
+        page: i32,
+        region: crate::ocr::Region,
+        #[serde(rename = "inkRegion")]
+        ink_region: Option<crate::ocr::Region>,
+        text: String,
+    },
     RemoveWatermark {
         page: Option<i32>,
     },

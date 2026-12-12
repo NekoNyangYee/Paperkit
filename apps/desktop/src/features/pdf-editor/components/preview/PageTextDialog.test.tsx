@@ -35,3 +35,24 @@ it("cancels pending extraction when the document or dialog unmounts", async () =
   view.unmount();
   expect(signal.aborted).toBe(true);
 });
+
+it("passes the selected box to the editor without reading inside the picker", () => {
+  const region: [number, number, number, number] = [0.1, 0.2, 0.6, 0.35];
+  const start = vi.fn();
+  render(
+    <PageTextDialog
+      fileId="file"
+      revision={3}
+      pageIndex={1}
+      onClose={() => {}}
+      image="data:image/png;base64,AA"
+      pickRegion
+      boxes={[region]}
+      onAiRegion={start}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "글자 또는 이미지 박스 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "AI 텍스트 추출" }));
+  expect(start).toHaveBeenCalledWith(region);
+  expect(mocks.read).not.toHaveBeenCalled();
+});

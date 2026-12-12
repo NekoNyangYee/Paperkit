@@ -1,0 +1,68 @@
+.ai-correction-button {
+  color: #402572;
+  background: linear-gradient(115deg, #f2e6ff, #e1edff 62%, #def8ef);
+  border: 1px solid #d8c4f2;
+}
+
+.ai-correction-button:hover:not(:disabled) {
+  color: #321962;
+  background: linear-gradient(115deg, #e8d6ff, #d5e5ff 62%, #cef4e7);
+}
+
+.ai-correction-button:focus-visible {
+  outline: 2px solid #7952b3;
+  outline-offset: 2px;
+}
+
+.ai-sparkles {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+}
+
+.ai-sparkles--animated {
+  width: 3.75rem;
+  height: 3.75rem;
+  overflow: visible;
+  color: #7143b0;
+}
+
+.ai-sparkles--animated path {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ai-sparkles--animated path:nth-child(2) {
+  color: #3978ad;
+}
+
+.ai-sparkles--animated path:nth-child(3) {
+  color: #358074;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ai-sparkles--animated path {
+    animation: paperkit-ai-twinkle 1.8s ease-in-out infinite;
+  }
+
+  .ai-sparkles--animated path:nth-child(2) {
+    animation-delay: 0.24s;
+  }
+
+  .ai-sparkles--animated path:nth-child(3) {
+    animation-delay: 0.48s;
+  }
+}
+
+@keyframes paperkit-ai-twinkle {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: translateY(1px) scale(0.8);
+  }
+
+  42% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.12);
+  }
+}

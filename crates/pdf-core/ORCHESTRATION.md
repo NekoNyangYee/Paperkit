@@ -89,3 +89,23 @@ cargo test -p pdf-core --locked --test editing_regressions -- --ignored --nocapt
 ```
 
 참고: [qpdf CLI와 종료 코드](https://qpdf.readthedocs.io/en/stable/cli.html), [Tesseract CLI](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html), [공식 OCR 모델](https://github.com/tesseract-ocr/tessdata_fast).
+
+## 인식이 빠진 글자의 AI 텍스트 추출
+
+편집 모드에서 글자 박스를 선택하고 **AI 텍스트 추출**을 누른다. 박스가 잡히지 않으면
+**AI 텍스트 추출** 창에서 이미지 박스를 누르거나 영역을 직접 드래그하고 **AI 텍스트 추출**을 누른다.
+클릭한 줄을 기준으로 영역을 좁힌다. 처리 중에는 글자 추출과 맞춤법·띄어쓰기 보정 두 단계를 표시한다. 완료되면 해당 위치에 실제 텍스트 객체가
+추가되고 페이지에서 바로 편집할 수 있다. 선택 영역 안의 기존 PDF 텍스트는 중복해서
+추가하지 않고 교체한다. 원본에 필요한 글리프가 있으면 원본 글꼴 또는 복구한 내장 글꼴을
+사용하고, 재사용할 수 없으면 기본 글꼴을 사용한다. 이미지 영역은 흰색으로 가린 뒤 글자를
+추가한다. 변경은 실행 취소할 수 있다. 원본 데이터를 지워야 하는 작업에는 마스킹 기능을 사용한다.
+
+라즈베리파이의 모델 서버는 Windows에서 아래 SSH 터널을 열어 연결한다.
+
+```powershell
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18090:127.0.0.1:18090 thkim@100.97.21.85
+```
+
+Tesseract는 선택 영역을 앱이 실행되는 PC에서 읽는다. LLM 교정에는 400자 이하의
+OCR 텍스트만 전달한다. 연결이 끊기거나 교정 후보를 검증하지 못해도 OCR 결과를
+직접 고쳐 삽입할 수 있다. 현재 텍스트 삽입은 회전되지 않은 흰 배경 영역을 대상으로 한다.

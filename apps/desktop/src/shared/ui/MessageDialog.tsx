@@ -1,6 +1,7 @@
 import { ActionButton } from "./action-button";
+import { Button } from "./button";
 import { useConfirmDialog } from "./confirm-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DialogFeedbackIcon, type MessageKind } from "./dialog-feedback";
 import {
   AlertDialog,
@@ -16,12 +17,14 @@ export function MessageDialog({
   kind = "info",
   onDismiss,
   onRetry,
+  action,
 }: {
   message: string | null;
   title?: string;
   kind?: MessageKind;
   onDismiss?: () => void;
   onRetry?: () => void;
+  action?: { label: string; run: () => void; icon?: ReactNode; className?: string };
 }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const lastMessage = useRef(message);
@@ -60,10 +63,17 @@ export function MessageDialog({
         <AlertDialogDescription className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-stone-600">
           {message ?? lastMessage.current}
         </AlertDialogDescription>
-        {onRetry && (
+        {(action || onRetry) && (
           <div className="mt-6 flex justify-end">
             <AlertDialogAction asChild>
-              <ActionButton action="retry" onClick={onRetry} />
+              {action ? (
+                <Button onClick={action.run} className={action.className}>
+                  {action.icon}
+                  {action.label}
+                </Button>
+              ) : (
+                <ActionButton action="retry" onClick={onRetry} />
+              )}
             </AlertDialogAction>
           </div>
         )}

@@ -62,6 +62,13 @@ export interface GraphicObject {
 }
 
 export type EditAction =
+  | {
+      kind: "insertOcrText";
+      page: number;
+      region: [number, number, number, number];
+      inkRegion?: [number, number, number, number];
+      text: string;
+    }
   | { kind: "scaleText"; page: number; objects: number[]; sx: number; sy: number }
   | { kind: "pasteGraphic"; page: number; source: number[] }
   | { kind: "pasteImage"; page: number; png: number[] }

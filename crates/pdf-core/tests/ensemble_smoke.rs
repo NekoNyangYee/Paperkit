@@ -176,3 +176,204 @@ fn ensemble_reads_forms_routes_scans_checks_revisions_and_preserves_permissions(
         Err(EngineError::UnsupportedText)
     ));
 }
+
+#[test]
+#[ignore = "requires bundled Windows PDFium, fonts, qpdf, and Tesseract"]
+fn region_ocr_can_be_inserted_edited_and_undone_as_pdf_text() {
+    let resources =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/resources");
+    let engine =
+        Paperframe::start_with_fonts(resources.join("pdfium/pdfium.dll"), resources.join("fonts"))
+            .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join("form.pdf");
+    let original = pdf(true, true);
+    fs::write(&path, &original).unwrap();
+    let id = "ocr-area".to_owned();
+    assert!(engine
+        .render(id.clone(), path.clone(), 0, 800)
+        .unwrap()
+        .text
+        .objects
+        .is_empty());
+    let region = pdf_core::ocr::Region([0.04, 0.17, 0.93, 0.30]);
+    let png = engine
+        .extract_text(id.clone(), 0, 0, true)
+        .unwrap()
+        .png
+        .unwrap();
+    let recognized = pdf_core::ocr::recognize_region(
+        &resources.join("ocr"),
+        &png,
+        region,
+        &false.into(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(
+        recognized.text.contains("PAPERKIT INVOICE 12345"),
+        "{}",
+        recognized.text
+    );
+    let ink = recognized
+        .ink_region
+        .expect("region OCR must report measured text bounds")
+        .0;
+    assert!(ink[0] >= region.0[0] && ink[2] < region.0[2]);
+    assert!(ink[1] > region.0[1] && ink[3] < region.0[3]);
+    let text = "한글 OCR 12345";
+    let inserted = engine
+        .edit(
+            id.clone(),
+            0,
+            EditAction::InsertOcrText {
+                page: 0,
+                region,
+                ink_region: recognized.ink_region,
+                text: text.into(),
+            },
+        )
+        .unwrap();
+    let rendered = engine.render(id.clone(), path.clone(), 0, 800).unwrap();
+    let object = rendered
+        .text
+        .objects
+        .iter()
+        .find(|object| object.text == text)
+        .unwrap();
+    let revised = engine
+        .edit(
+            id.clone(),
+            inserted.revision,
+            EditAction::Replace {
+                page: 0,
+                object: object.id,
+                text: "한글 OCR 54321".into(),
+            },
+        )
+        .unwrap();
+    let undone = engine
+        .edit(id.clone(), revised.revision, EditAction::Undo)
+        .unwrap();
+    engine
+        .edit(id.clone(), undone.revision, EditAction::Undo)
+        .unwrap();
+    assert!(engine
+        .render(id, path.clone(), 0, 800)
+        .unwrap()
+        .text
+        .objects
+        .is_empty());
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+#[ignore = "requires bundled Windows PDFium, fonts, and qpdf"]
+fn ocr_replaces_native_fragments_without_duplicate_boxes_and_keeps_the_pdf_font() {
+    let resources =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/resources");
+    let engine =
+        Paperframe::start_with_fonts(resources.join("pdfium/pdfium.dll"), resources.join("fonts"))
+            .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join("native-fragments.pdf");
+    let mut native = lopdf::Document::load_mem(&pdf(false, true)).unwrap();
+    let page = native.get_pages()[&1];
+    let contents = native.get_page_contents(page)[0];
+    native.get_object_mut(contents).unwrap().as_stream_mut().unwrap().set_plain_content(
+        b"BT /F1 24 Tf 40 600 Td (PAPERKIT) Tj ET BT /F1 24 Tf 180 600 Td (INVOICE) Tj ET BT /F1 16 Tf 40 570 Td (Keep this line) Tj ET".to_vec()
+    );
+    let mut original = Vec::new();
+    native.save_to(&mut original).unwrap();
+    fs::write(&path, &original).unwrap();
+    let id = "ocr-native".to_owned();
+    let before = engine.render(id.clone(), path.clone(), 0, 800).unwrap();
+    let font = before
+        .text
+        .objects
+        .iter()
+        .find(|item| item.text.trim() == "PAPERKIT")
+        .unwrap_or_else(|| panic!("original page objects: {:?}", before.text.objects))
+        .font
+        .clone();
+    let revision = engine
+        .edit(
+            id.clone(),
+            0,
+            EditAction::InsertOcrText {
+                page: 0,
+                region: pdf_core::ocr::Region([0.055, 0.21, 0.53, 0.26]),
+                ink_region: None,
+                text: "Paperkit Invoice 123".into(),
+            },
+        )
+        .unwrap()
+        .revision;
+    let after = engine.render(id.clone(), path.clone(), 0, 800).unwrap();
+    assert_eq!(after.text.objects.len(), 2, "{:?}", after.text.objects);
+    let new = after
+        .text
+        .objects
+        .iter()
+        .find(|item| item.text.trim() == "Paperkit Invoice 123")
+        .unwrap();
+    assert_eq!(new.font, font);
+    assert!(after
+        .text
+        .objects
+        .iter()
+        .any(|item| item.text.trim() == "Keep this line"));
+    let amended = "Paperkit Invoice 54321";
+    let revised = engine
+        .edit(
+            id.clone(),
+            revision,
+            EditAction::Replace {
+                page: 0,
+                object: new.id,
+                text: amended.into(),
+            },
+        )
+        .unwrap();
+    let saved_path = workspace.path().join("saved.pdf");
+    let saved = engine
+        .edit(
+            id.clone(),
+            revised.revision,
+            EditAction::Save {
+                path: saved_path.clone(),
+            },
+        )
+        .unwrap();
+    let undone = engine
+        .edit(id.clone(), saved.revision, EditAction::Undo)
+        .unwrap();
+    engine
+        .edit(id.clone(), undone.revision, EditAction::Undo)
+        .unwrap();
+    assert_eq!(
+        engine
+            .render(id, path.clone(), 0, 800)
+            .unwrap()
+            .text
+            .objects
+            .len(),
+        3
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+    let reopened = engine
+        .render("reopened-ocr".into(), saved_path, 0, 800)
+        .unwrap();
+    let restored = reopened
+        .text
+        .objects
+        .iter()
+        .find(|item| item.text.trim() == amended)
+        .unwrap();
+    assert_eq!(restored.font, font);
+    assert!(
+        restored.edit_blocked.is_none(),
+        "{:?}",
+        restored.edit_blocked
+    );
+}

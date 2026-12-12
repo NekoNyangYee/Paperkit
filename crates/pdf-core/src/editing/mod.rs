@@ -6,6 +6,7 @@ pub(crate) mod flow;
 pub(crate) mod graphics;
 mod history;
 pub(crate) mod movement;
+mod ocr_text;
 mod replace;
 pub(crate) use replace::replace as replace_text_object;
 mod stamps;

@@ -13,6 +13,20 @@ pub(super) fn apply(
     font_directory: &Path,
 ) -> Result<Vec<u8>, PreviewError> {
     Ok(match action {
+        EditAction::InsertOcrText {
+            page,
+            region,
+            ink_region,
+            text,
+        } => super::ocr_text::insert(
+            pdfium,
+            original,
+            page,
+            region,
+            ink_region,
+            &text,
+            font_directory,
+        )?,
         EditAction::RemoveWatermark { page } => super::stamps::remove(pdfium, original, page)?,
         EditAction::ScaleText {
             page,

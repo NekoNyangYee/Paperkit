@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "paperkit-desktop"
-version = "0.11.2"
+version = "0.13.0"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -2962,6 +2962,7 @@ dependencies = [
  "reqwest",
  "semver",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tauri",
  "tauri-build",
@@ -3005,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "pdf-core"
-version = "0.11.2"
+version = "0.13.0"
 dependencies = [
  "lopdf",
  "pdfium-render",
