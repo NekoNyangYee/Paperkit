@@ -1,4 +1,4 @@
-import { LogIn, LoaderCircle, UserRound } from "lucide-react";
+import { LogIn, LoaderCircle } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/shared/ui/dialog";
 import {
@@ -31,21 +31,18 @@ export function LoginRequiredDialog({
         if (!next) close();
       }}
     >
-      <DialogContent className="w-[min(92vw,360px)] space-y-5 p-6 text-center">
-        <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-stone-100 text-stone-400">
-          <UserRound size={25} aria-hidden="true" />
-        </div>
+      <DialogContent className="w-[min(92vw,420px)] min-h-[min(215px,calc(100dvh-64px))] flex flex-col">
         <div className="space-y-2">
           <DialogTitle className="text-base font-semibold text-stone-900">
             로그인이 필요합니다
           </DialogTitle>
-          <DialogDescription className={description ? "text-sm text-stone-600" : "sr-only"}>
+          <DialogDescription className="text-[15px] leading-[19px] text-stone-600 [overflow-wrap:anywhere]">
             {description ?? `${feature} 기능은 로그인 후 이용할 수 있습니다.`}
           </DialogDescription>
         </div>
-        <div className="space-y-2">
+        <div className="mt-auto flex justify-end pt-6">
           <Button
-            className="w-full gap-2"
+            className="gap-2"
             disabled={signingIn || busy || !ready}
             aria-busy={signingIn}
             onClick={() => void signInWithGoogle()}

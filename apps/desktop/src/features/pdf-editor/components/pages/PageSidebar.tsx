@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { renderThumbnail } from "@/shared/pdf/api";
 import { RotateCcw, RotateCw, Copy, Trash2, FileText, ScanText } from "lucide-react";
-import appIcon from "../../../../../app-icon.svg";
 import { IconButton } from "@/shared/ui/icon-button";
 import { ActionContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/shared/ui/context-menu";
 
@@ -282,10 +281,6 @@ export function PageSidebar({
       inert={!open}
       className={`sidebar-shell flex min-h-0 w-44 shrink-0 flex-col overflow-hidden border-r border-stone-200 bg-stone-100 transition-[margin-left] duration-250 ease-out sm:w-52 ${open ? "ml-0" : "-ml-44 sm:-ml-52"}`}
     >
-      <div className="flex h-[73px] shrink-0 items-center gap-2 whitespace-nowrap border-b border-stone-200 px-4 text-sm font-semibold text-emerald-900">
-        <img src={appIcon} alt="" className="size-6" />
-        Paperkit
-      </div>
       <p className="border-b border-stone-200 px-4 py-3 text-xs font-semibold text-stone-500">
         페이지 · {pageCount}
       </p>

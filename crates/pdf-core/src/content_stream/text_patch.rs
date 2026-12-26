@@ -122,3 +122,121 @@ pub(crate) fn patch(
     doc.save_to(&mut result).ok()?;
     Some(result)
 }
+
+/// Transfer only the new line from the scratch page. Preserve all other
+/// original text shows verbatim, including subset font codes and kerning.
+pub(crate) fn replace_line(
+    bytes: &[u8],
+    index: i32,
+    objects: &[TextObject],
+    removed: &std::collections::BTreeSet<usize>,
+) -> Option<Vec<u8>> {
+    let mut doc = Document::load_mem(bytes).ok()?;
+    let pages = doc.get_pages();
+    let page = *pages.get(&(index as u32 + 1))?;
+    let (&last, &scratch) = pages.last_key_value()?;
+    if page == scratch {
+        return None;
+    }
+    let original = doc
+        .get_page_content_with_limit(page, 64 * 1024 * 1024)
+        .ok()?;
+    let ops = Content::decode_strict(&original).ok()?.operations;
+    let spans = super::spans::operations(&original, &ops).ok()?;
+    let mut ordinal = 0;
+    let mut ranges = Vec::new();
+    let mut depth = 0i32;
+    for (op, span) in ops.iter().zip(spans) {
+        match op.operator.as_str() {
+            "q" => depth += 1,
+            "Q" => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => (),
+        }
+        if !super::text_spacing::text_show(op) {
+            continue;
+        }
+        let obj = objects.get(ordinal)?;
+        ordinal += 1;
+        if removed.contains(&obj.id) {
+            if !matches!(op.operator.as_str(), "Tj" | "TJ") {
+                return None;
+            }
+            ranges.push(span);
+        }
+    }
+    if ordinal != objects.len() || ranges.len() != removed.len() || depth != 0 {
+        return None;
+    }
+    let mut resources = super::stamps::resources(&doc, page).ok()?;
+    let extra = super::stamps::resources(&doc, scratch).ok()?;
+    let mut line =
+        Content::decode_strict(&doc.get_page_content_with_limit(scratch, 1024 * 1024).ok()?)
+            .ok()?;
+    for op in &mut line.operations {
+        let key = match op.operator.as_str() {
+            "Tf" => "Font",
+            "gs" => "ExtGState",
+            _ => continue,
+        };
+        let operand = op.operands.first_mut()?;
+        let entry = doc
+            .dereference(extra.get(key.as_bytes()).ok()?)
+            .ok()?
+            .1
+            .as_dict()
+            .ok()?
+            .get(operand.as_name().ok()?)
+            .ok()?
+            .clone();
+        let mut group = match resources.get(key.as_bytes()) {
+            Ok(value) => doc.dereference(value).ok()?.1.as_dict().ok()?.clone(),
+            Err(_) => Dictionary::new(),
+        };
+        let name = (0..=group.len())
+            .map(|n| format!("PaperkitLine{n}"))
+            .find(|name| !group.has(name.as_bytes()))?;
+        group.set(name.as_bytes(), entry);
+        resources.set(key, group);
+        *operand = Object::Name(name.into_bytes());
+    }
+    if let Some(width) = super::text_spacing::line_stroke(&ops, objects, removed) {
+        use lopdf::content::Operation;
+        let [r, g, b, _] = objects.iter().find(|o| removed.contains(&o.id))?.color;
+        let begin = line.operations.iter().position(|op| op.operator == "BT")?;
+        line.operations.splice(
+            begin..=begin,
+            [
+                Operation::new("w", vec![width.into()]),
+                Operation::new(
+                    "RG",
+                    [r, g, b].map(|v| Object::Real(v as f32 / 255.)).to_vec(),
+                ),
+                Operation::new("BT", vec![]),
+                Operation::new("Tr", vec![2.into()]),
+            ],
+        );
+    }
+    let mut content = b"q\n".to_vec();
+    let mut pos = 0;
+    for range in ranges {
+        content.extend_from_slice(&original[pos..range.start]);
+        content.push(b'\n');
+        pos = range.end;
+    }
+    content.extend_from_slice(&original[pos..]);
+    content.extend_from_slice(b"\nQ\n");
+    content.extend_from_slice(&line.encode().ok()?);
+    let stream = doc.add_object(Stream::new(Dictionary::new(), content));
+    let target = doc.get_object_mut(page).ok()?.as_dict_mut().ok()?;
+    target.set("Contents", stream);
+    target.set("Resources", resources);
+    doc.delete_pages(&[last]);
+    let mut output = vec![];
+    doc.save_to(&mut output).ok()?;
+    Some(output)
+}

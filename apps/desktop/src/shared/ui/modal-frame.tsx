@@ -36,19 +36,22 @@ export function ModalFrame({
           event.preventDefault();
         }}
         className={cn(
-          "modal-content fixed left-1/2 top-[calc(50%+20px)] z-50 max-h-[calc(100dvh-64px)] overflow-auto -translate-x-1/2 -translate-y-1/2 rounded-panel bg-white p-panel shadow-none outline-none",
-          alert && "w-[calc(100%_-_2rem)] max-w-md border border-stone-200 p-6",
+          "modal-content fixed left-1/2 top-[calc(50%+20px)] z-50 max-h-[calc(100dvh-64px)] overflow-auto -translate-x-1/2 -translate-y-1/2 rounded-panel bg-white p-[22px] shadow-none outline-none",
+          alert &&
+            "w-[calc(100%_-_2rem)] flex min-h-[min(215px,calc(100dvh-64px))] max-w-[420px] flex-col",
           className,
         )}
       >
-        <Cancel asChild>
-          <IconButton
-            icon={X}
-            label="취소"
-            disabled={cancelDisabled}
-            className="absolute right-3 top-3 z-10 rounded-lg bg-white/90"
-          />
-        </Cancel>
+        {!alert && (
+          <Cancel asChild>
+            <IconButton
+              icon={X}
+              label="취소"
+              disabled={cancelDisabled}
+              className="absolute right-3 top-3 z-10 rounded-lg bg-white/90"
+            />
+          </Cancel>
+        )}
         {children}
       </Content>
     </Portal>

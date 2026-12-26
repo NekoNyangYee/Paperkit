@@ -120,7 +120,15 @@ pub async fn extract_page_text(
     result.map_err(|_| "페이지 글자를 읽지 못했어요.".to_owned())?
 }
 
-const CORRECTION_ENDPOINT: &str = "http://127.0.0.1:18090/v1/chat/completions";
+const CORRECTION_SERVER: &str = "http://127.0.0.1:18090";
+
+fn quill_adapter(adapters: &serde_json::Value) -> Option<u64> {
+    adapters
+        .as_array()?
+        .iter()
+        .find(|item| item["path"] == "/models/quill12-s450.gguf")?["id"]
+        .as_u64()
+}
 static CORRECTION_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 #[tauri::command]
@@ -134,13 +142,27 @@ pub async fn suggest_ocr_correction(text: String) -> Result<String, String> {
     let _permit = CORRECTION_SLOT
         .try_acquire()
         .map_err(|_| "다른 OCR 교정 요청을 처리하고 있어요.")?;
-    let unavailable = "로컬 LLM에 연결하지 못했어요. SSH 터널과 모델 서버를 확인해 주세요.";
+    let unavailable = "Quill 1.2에 연결하지 못했어요. SSH 터널과 모델 서버를 확인해 주세요.";
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(45))
         .build()
         .map_err(|_| unavailable)?;
+    // llama.cpp assigns IDs by load order. Resolve before sending any document text.
+    let adapters = client
+        .get(format!("{CORRECTION_SERVER}/lora-adapters"))
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .map_err(|_| unavailable)?
+        .error_for_status()
+        .map_err(|_| unavailable)?
+        .bytes()
+        .await
+        .map_err(|_| unavailable)?;
+    let adapter = quill_adapter(&serde_json::from_slice(&adapters).map_err(|_| unavailable)?)
+        .ok_or("모델 서버에 Quill 1.2가 로드되지 않았어요.")?;
     let spacing_only = broken_hangul_pairs(&text) >= 2;
     let messages = if spacing_only {
         serde_json::json!([
@@ -160,14 +182,15 @@ pub async fn suggest_ocr_correction(text: String) -> Result<String, String> {
         ])
     };
     let request = serde_json::json!({
-        "model": "qwen3-1.7b",
+        "model": "neko-4b",
+        "lora": [{"id": adapter, "scale": 1.0}],
         "messages": messages,
         "chat_template_kwargs": {"enable_thinking": false},
         "max_tokens": 450,
         "temperature": 0
     });
     let mut response = client
-        .post(CORRECTION_ENDPOINT)
+        .post(format!("{CORRECTION_SERVER}/v1/chat/completions"))
         .header("Content-Type", "application/json")
         .body(request.to_string())
         .send()
@@ -313,6 +336,16 @@ fn number_runs(text: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resolves_quill_by_file_and_rejects_other_adapters() {
+        let mut adapters = serde_json::json!([{"id": 1, "path": "/models/docs08-lora.gguf"}]);
+        assert_eq!(super::quill_adapter(&adapters), None);
+        adapters
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": 7, "path": "/models/quill12-s450.gguf"}));
+        assert_eq!(super::quill_adapter(&adapters), Some(7));
+    }
     use super::{broken_hangul_pairs, road_address_spacing, valid_correction, valid_spacing};
 
     #[test]

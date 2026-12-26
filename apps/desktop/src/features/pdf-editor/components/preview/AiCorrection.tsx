@@ -20,10 +20,7 @@ export function AiSparkles({ animated = false }: { animated?: boolean }) {
 
 export function AiCorrectionProgress({ step }: { step: 1 | 2 }) {
   return (
-    <div
-      role="status"
-      className="flex flex-col items-center gap-3 text-sm font-semibold text-violet-950"
-    >
+    <div role="status" className="flex items-center gap-2 text-sm font-semibold text-violet-950">
       <AiSparkles animated />
       <span>
         {step === 1 ? "1/2 글자를 추출하고 있어요…" : "2/2 맞춤법·띄어쓰기를 보정하고 있어요…"}

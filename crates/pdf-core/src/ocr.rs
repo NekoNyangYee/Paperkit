@@ -29,7 +29,7 @@ pub fn recognize(
     cancelled: &AtomicBool,
     progress: impl Fn(u8),
 ) -> Result<Recognition, OcrError> {
-    recognize_with_layout(directory, png, cancelled, progress, false)
+    recognize_with_layout(directory, png, cancelled, progress, ("3", "6"))
 }
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
@@ -93,7 +93,15 @@ pub fn recognize_region(
             .write_image_data(&cropped)
             .map_err(|_| OcrError::Failed)?;
     }
-    let mut result = recognize_with_layout(directory, &image, cancelled, progress, true)?;
+    // Single-line segmentation for narrow strips, automatic layout for slides.
+    let modes = if bottom - top <= 96 && right - left >= 3 * (bottom - top) {
+        ("7", "6")
+    } else if bottom - top > info.height / 4 {
+        ("3", "11")
+    } else {
+        ("6", "11")
+    };
+    let mut result = recognize_with_layout(directory, &image, cancelled, progress, modes)?;
     result.ink_region = result.ink.and_then(|[x0, y0, x1, y1]| {
         // OCR measures inside the padded crop. Convert back to the page and
         // leave two pixels around the glyphs for antialiasing and descenders.
@@ -121,10 +129,10 @@ fn recognize_with_layout(
     png: &[u8],
     cancelled: &AtomicBool,
     progress: impl Fn(u8),
-    region: bool,
+    (primary, fallback): (&str, &str),
 ) -> Result<Recognition, OcrError> {
     let deadline = Instant::now() + Duration::from_secs(90);
-    let (primary, fallback) = if region { ("6", "11") } else { ("3", "6") };
+
     progress(10);
     let mut result = pass(directory, png, primary, cancelled, deadline)?;
     if result.text.is_empty() || result.confidence < 65.0 {

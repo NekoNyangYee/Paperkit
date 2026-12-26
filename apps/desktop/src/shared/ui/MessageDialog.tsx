@@ -2,13 +2,14 @@ import { ActionButton } from "./action-button";
 import { Button } from "./button";
 import { useConfirmDialog } from "./confirm-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DialogFeedbackIcon, type MessageKind } from "./dialog-feedback";
+import { type MessageKind } from "./dialog-feedback";
 import {
   AlertDialog,
   AlertDialogContent,
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogAction,
+  AlertFooter,
 } from "./alert-dialog";
 
 export function MessageDialog({
@@ -53,18 +54,15 @@ export function MessageDialog({
           if (focus.current?.isConnected) focus.current.focus();
         }}
       >
-        <DialogFeedbackIcon kind={kind} />
-        <AlertDialogTitle className="text-lg font-semibold">
+        <AlertDialogTitle>
           {title ??
             { info: "안내", success: "작업 완료", warning: "확인해 주세요", error: "작업 오류" }[
               kind
             ]}
         </AlertDialogTitle>
-        <AlertDialogDescription className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-stone-600">
-          {message ?? lastMessage.current}
-        </AlertDialogDescription>
-        {(action || onRetry) && (
-          <div className="mt-6 flex justify-end">
+        <AlertDialogDescription>{message ?? lastMessage.current}</AlertDialogDescription>
+        <AlertFooter>
+          {(action || onRetry) && (
             <AlertDialogAction asChild>
               {action ? (
                 <Button onClick={action.run} className={action.className}>
@@ -75,8 +73,8 @@ export function MessageDialog({
                 <ActionButton action="retry" onClick={onRetry} />
               )}
             </AlertDialogAction>
-          </div>
-        )}
+          )}
+        </AlertFooter>
       </AlertDialogContent>
     </AlertDialog>
   );

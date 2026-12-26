@@ -1,3 +1,4 @@
+import { OcrRegionPicker } from "./OcrRegionPicker";
 import { ActionButton } from "@/shared/ui/action-button";
 import { readInlineText } from "@/features/pdf-editor/lib/text/inline-layout";
 import { Button } from "@/shared/ui/button";
@@ -8,7 +9,7 @@ import { SelectField } from "@/shared/ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "@/shared/ui/popover";
 import { useConfirmDialog } from "@/shared/ui/confirm-dialog";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+
 import {
   AiCorrectionProgress,
   AiSparkles,
@@ -121,6 +122,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
   const [aiStep, setAiStep] = useState<1 | 2 | null>(null);
   const aiPending = aiStep !== null;
   const ocrAnchor = useRef<{ id: number; point: [number, number] } | null>(null);
+  const [aiRegion, setAiRegion] = useState<OcrRegion | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const aiRequest = useRef<AbortController | null>(null);
   const restoreOcr = useRef<{ revision: number; region: OcrRegion; text: string } | null>(null);
@@ -492,7 +494,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
           setDraft(selection.text);
           setInlineEditing(true);
         } else {
-          setAiError("추출한 글자는 삽입됐어요. 새 텍스트 박스를 직접 선택해 주세요.");
+          setAiError("글자를 교체했어요. 편집할 글자를 직접 선택해 주세요.");
         }
       }
       const previous = restoreSelection.current;
@@ -890,6 +892,10 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
       }
       return result;
     } catch (cause) {
+      if (action.kind === "insertOcrText") {
+        setAiError("기존 글자를 분리해 교체할 수 없습니다. 원본은 그대로 유지됩니다.");
+        return null;
+      }
       setEditError(errorMessage(cause, action.kind === "save" ? "save" : "edit"));
       return null;
     } finally {
@@ -1284,11 +1290,40 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
       : null;
   }
 
+  // Only trust native text when the complete line maps back to its PDF objects.
+  function nativeLine(region: OcrRegion) {
+    if (!page) return;
+    const matches = (points: number[][]) => toOcrRegion(points)?.join() === region.join();
+    const clean = (text: string) => text.trim() && !/[\r\n\uFFFD\uE000-\uF8FF]/u.test(text);
+    const compact = (text: string) => text.replace(/\s+/g, "");
+    for (const group of page.text.groups ?? []) {
+      if (
+        group.uncertain ||
+        group.screenBounds.length !== 1 ||
+        !matches(group.screenBounds[0]) ||
+        !clean(group.text)
+      )
+        continue;
+      const ids = [...new Set(group.runs.map((run) => run.object))];
+      const parts = ids.map((id) => page.text.objects.find((object) => object.id === id));
+      if (
+        parts.length &&
+        parts.every((part) => part && clean(part.text)) &&
+        compact(parts.map((part) => part?.text).join("")) === compact(group.text)
+      )
+        return group.text;
+    }
+    const objects = page.text.objects.filter((object) => matches(object.screenBounds));
+    if (objects.length === 1 && !objects[0].editBlocked && clean(objects[0].text))
+      return objects[0].text;
+  }
+
   async function extractAiRegion(region: OcrRegion) {
     if (!editingEnabled || !page || loading || working.current || aiRequest.current || unsavedDraft)
       return;
     setNotice(null);
     setTextPageIndex(null);
+    setAiRegion(null);
     setPickOcrRegion(false);
     setAiError(null);
     setAiStep(1);
@@ -1296,19 +1331,27 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     aiRequest.current = controller;
     let committed = false;
     try {
-      const result = await readPage({
-        fileId: file.id,
-        pageIndex,
-        revision: editState.revision,
-        forceOcr: true,
-        region,
-        signal: controller.signal,
-      });
+      const native = nativeLine(region);
+      const result = native
+        ? { text: native, confidence: 100, inkRegion: undefined }
+        : await readPage({
+            fileId: file.id,
+            pageIndex,
+            revision: editState.revision,
+            forceOcr: true,
+            region,
+            signal: controller.signal,
+          });
       const original = result.text.trim();
       if (!original) {
         setAiError(
           "이 영역에서 글자를 읽지 못했어요. 글자만 포함하도록 영역을 다시 선택해 주세요.",
         );
+        return;
+      }
+      if (original.includes("\n") || (result.confidence ?? 100) < 65) {
+        setAiError("한 줄을 정확히 인식하지 못했습니다. 다른 텍스트 박스를 선택해 주세요.");
+        setPickOcrRegion(true);
         return;
       }
       setAiStep(2);
@@ -1336,7 +1379,11 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
     }
   }
 
-  function openAi(target = selected) {
+  function openAi(target?: TextSelection) {
+    setNotice(null);
+    setAiError(null);
+    setInlineEditing(false);
+    setPickOcrRegion(true);
     const anchor = ocrAnchor.current;
     const lines = target?.group?.screenBounds;
     const clickedLine =
@@ -1354,12 +1401,40 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
           })
         : undefined;
     const region = target ? toOcrRegion(clickedLine ?? lines?.flat() ?? target.screenBounds) : null;
-    if (region) void extractAiRegion(region);
-    else {
-      setPickOcrRegion(true);
-      setTextPageIndex(pageIndex);
-    }
+    setAiRegion(region);
   }
+
+  useEffect(() => {
+    setPickOcrRegion(false);
+    setAiRegion(null);
+    setAiError(null);
+  }, [pageIndex, file.id, editState.revision]);
+
+  const aiBoxes = useMemo(() => {
+    if (!pickOcrRegion || !page) return [];
+    // Paragraph rectangles already follow each physical line and respect cell boundaries.
+    const paragraphs =
+      page.text.groups?.filter((g) => g.kind === "paragraph" && !g.uncertain) ?? [];
+    const covered = new Set(paragraphs.flatMap((g) => g.runs.map((run) => run.object)));
+    const groups = [
+      ...paragraphs,
+      ...(page.text.groups ?? []).filter(
+        (g) => g.kind === "sentence" && !g.runs.some((run) => covered.has(run.object)),
+      ),
+    ];
+    const grouped = new Set(groups.flatMap((g) => g.runs.map((run) => run.object)));
+    const regions = [
+      ...groups.flatMap((g) => g.screenBounds),
+      ...page.text.objects.filter((o) => !grouped.has(o.id)).map((o) => o.screenBounds),
+      ...(page.text.graphics ?? []).filter((o) => o.kind === "form").map((o) => o.screenBounds),
+    ]
+      .map(toOcrRegion)
+      .filter((r): r is OcrRegion => !!r && (r[2] - r[0]) * (r[3] - r[1]) < 0.25);
+    const area = (r: OcrRegion) => (r[2] - r[0]) * (r[3] - r[1]);
+    return [...new Map(regions.map((r) => [r.join(), r])).values()].sort(
+      (a, b) => area(b) - area(a),
+    );
+  }, [page, pickOcrRegion]);
 
   const basicTools = (
     <div className="ribbon-group" role="group" aria-label="기본 기능">
@@ -1378,7 +1453,8 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
           size="sm"
           disabled={busy || loading || !page || unsavedDraft}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => openAi()}
+          onClick={() => (pickOcrRegion ? setPickOcrRegion(false) : openAi())}
+          aria-pressed={pickOcrRegion}
           className={aiCorrectionButtonClass}
         >
           <AiSparkles />
@@ -1422,14 +1498,6 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
 
   return (
     <main className="flex h-full select-none overflow-hidden" inert={aiPending}>
-      {active &&
-        aiStep !== null &&
-        createPortal(
-          <div className="fixed inset-0 z-[100] grid place-items-center bg-white/40 backdrop-blur-md">
-            <AiCorrectionProgress step={aiStep} />
-          </div>,
-          document.body,
-        )}
       {active && aiError && (
         <div
           role="alert"
@@ -1459,31 +1527,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
           fileId={file.id}
           revision={editState.revision}
           pageIndex={textPageIndex}
-          image={page?.pageIndex === textPageIndex ? page.imageUrl : undefined}
-          pickRegion={pickOcrRegion}
-          boxes={
-            page?.pageIndex === textPageIndex
-              ? [
-                  ...page.text.objects
-                    .filter((object) => object.editBlocked)
-                    .map((object) => object.screenBounds),
-                  ...(page.text.graphics ?? [])
-                    .filter((graphic) => graphic.kind === "image" || graphic.kind === "form")
-                    .map((graphic) => graphic.screenBounds),
-                ]
-                  .map(toOcrRegion)
-                  .filter((region): region is OcrRegion => region !== null)
-              : []
-          }
-          onAiRegion={
-            editingEnabled && page?.pageIndex === textPageIndex
-              ? (region) => void extractAiRegion(region)
-              : undefined
-          }
-          onClose={() => {
-            setTextPageIndex(null);
-            setPickOcrRegion(false);
-          }}
+          onClose={() => setTextPageIndex(null)}
         />
       )}
       <LoginRequiredDialog
@@ -1508,7 +1552,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
       )}
       <Dialog open={fontResolution} onOpenChange={setFontResolution}>
         <DialogContent
-          className="w-[min(92vw,540px)] p-6"
+          className="w-[min(92vw,540px)]"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             document.querySelector<HTMLElement>('[role="textbox"][aria-label="내용"]')?.focus();
@@ -1642,12 +1686,11 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
         {!editingEnabled && (
           <div
             role="note"
-            className="flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50/90 px-4 py-2 text-xs text-stone-700"
+            className="flex shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50 px-4 py-2 text-sm text-stone-700"
           >
-            <Info size={19} className="shrink-0 text-sky-700" aria-hidden="true" />
-            {basicTools}
+            <Info size={16} className="shrink-0 text-stone-500" aria-hidden="true" />
             <p className="min-w-0 flex-1 leading-5">
-              <strong className="mr-2 font-semibold text-stone-800">읽기 전용</strong>
+              현재 읽기 전용입니다. 문서를 수정하려면 편집을 사용하세요.
             </p>
             <Button
               variant="ghost"
@@ -1657,7 +1700,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                 setEditingEnabled(true);
               }}
               disabled={loading || busy}
-              className="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1.5 font-medium text-stone-800 shadow-sm transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700 disabled:opacity-40"
+              className="shrink-0 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
             >
               <Pencil size={16} aria-hidden="true" /> 편집 사용
             </Button>
@@ -2133,6 +2176,32 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                 : undefined
           }
         />
+        {active && aiStep && (
+          <div className="shrink-0 bg-violet-50 px-4 py-2">
+            <AiCorrectionProgress step={aiStep} />
+          </div>
+        )}
+        {editingEnabled && pickOcrRegion && !aiPending && (
+          <div className="flex shrink-0 items-center gap-2 border-b border-stone-200 bg-violet-50 px-4 py-2 text-sm text-violet-950">
+            <p role="status" className="flex-1">
+              {aiRegion
+                ? "선택한 글자를 같은 위치에서 교체합니다."
+                : aiBoxes.length
+                  ? "추출할 텍스트 박스를 클릭하세요."
+                  : "이 페이지에는 교체할 수 있는 텍스트 박스가 없습니다."}
+            </p>
+            <Button variant="ghost" size="sm" onClick={() => setPickOcrRegion(false)}>
+              취소
+            </Button>
+            <Button
+              size="sm"
+              disabled={!aiRegion || busy || loading || unsavedDraft}
+              onClick={() => aiRegion && void extractAiRegion(aiRegion)}
+            >
+              추출
+            </Button>
+          </div>
+        )}
         <ActionContextMenu
           label="PDF 페이지 작업"
           items={
@@ -2239,7 +2308,7 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                     name={file.name}
                     selected={selected}
                     disabled={!active || busy || loading || error !== null}
-                    editingEnabled={editingEnabled}
+                    editingEnabled={editingEnabled && !pickOcrRegion}
                     mode={selectionMode}
                     onGraphicEdit={graphicEdit}
                     blockSize={blockSize}
@@ -2257,6 +2326,16 @@ export function PdfPreview({ file, active = true }: { file: FileInfo; active?: b
                     onApply={applyText}
                     onComposition={composeText}
                   />
+                  {pickOcrRegion && (
+                    <OcrRegionPicker
+                      aiBoxes={aiBoxes}
+                      aiRegion={aiRegion}
+                      setAiRegion={(region) => {
+                        setAiError(null);
+                        setAiRegion(region);
+                      }}
+                    />
+                  )}
                 </ZoomSurface>
               </>
             )}

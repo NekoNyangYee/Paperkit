@@ -5,7 +5,7 @@ use lopdf::{
     dictionary, Dictionary, Document, Object, ObjectId, Stream,
 };
 
-fn resources(doc: &Document, mut page: ObjectId) -> Result<Dictionary, EngineError> {
+pub(super) fn resources(doc: &Document, mut page: ObjectId) -> Result<Dictionary, EngineError> {
     let mut seen = std::collections::HashSet::new();
     while seen.insert(page) && seen.len() <= 128 {
         let node = doc

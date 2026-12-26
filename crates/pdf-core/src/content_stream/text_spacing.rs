@@ -6,7 +6,7 @@ use lopdf::{
 };
 use std::collections::BTreeSet;
 
-fn text_show(op: &Operation) -> bool {
+pub(super) fn text_show(op: &Operation) -> bool {
     let nonempty = |o: &Object| matches!(o, Object::String(s, _) if !s.is_empty());
     match op.operator.as_str() {
         "Tj" | "'" | "\"" => op.operands.last().is_some_and(nonempty),
@@ -179,6 +179,29 @@ fn spacing(operations: &[Operation]) -> Result<Vec<State>, PreviewError> {
         }
     }
     Ok(values)
+}
+
+/// Stroke widths are in the source graphics coordinate system, not text space.
+pub(super) fn line_stroke(
+    ops: &[Operation],
+    objects: &[TextObject],
+    removed: &BTreeSet<usize>,
+) -> Option<f32> {
+    let states = spacing(ops).ok()?;
+    let mut widths = objects
+        .iter()
+        .zip(states)
+        .filter(|(obj, _)| removed.contains(&obj.id) && !obj.text.trim().is_empty())
+        .map(|(_, s)| {
+            let [a, b, c, d, _, _] = s.ctm;
+            if s.mode == 2 {
+                s.width * (a * d - b * c).abs().sqrt()
+            } else {
+                0.0
+            }
+        });
+    let width = widths.next()?;
+    (width > 0.0 && widths.all(|w| (width - w).abs() < 0.001)).then_some(width)
 }
 
 pub(crate) fn preserve(

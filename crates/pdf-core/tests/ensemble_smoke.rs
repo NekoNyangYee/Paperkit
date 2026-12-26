@@ -235,6 +235,11 @@ fn region_ocr_can_be_inserted_edited_and_undone_as_pdf_text() {
         )
         .unwrap();
     let rendered = engine.render(id.clone(), path.clone(), 0, 800).unwrap();
+    assert!(rendered
+        .text
+        .graphics
+        .iter()
+        .all(|item| item.kind != "form" && item.kind != "path"));
     let object = rendered
         .text
         .objects
@@ -268,6 +273,62 @@ fn region_ocr_can_be_inserted_edited_and_undone_as_pdf_text() {
 }
 
 #[test]
+#[ignore = "requires bundled Windows PDFium, fonts and qpdf"]
+fn ocr_keeps_adjacent_text_fixed_and_rejects_oversized_replacements() {
+    let resources =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/resources");
+    let engine =
+        Paperframe::start_with_fonts(resources.join("pdfium/pdfium.dll"), resources.join("fonts"))
+            .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join("adjacent.pdf");
+    let mut doc = lopdf::Document::load_mem(&pdf(false, true)).unwrap();
+    let stream = doc.get_page_contents(doc.get_pages()[&1])[0];
+    // Separate positioned fragments, including a TJ array and a neighbouring field.
+    doc.get_object_mut(stream).unwrap().as_stream_mut().unwrap().set_plain_content(
+        b"BT /F1 24 Tf 40 600 Td [(A) -20 (B)] TJ ET BT /F1 24 Tf 74 600 Td (C) Tj ET BT /F1 24 Tf 97 600 Td (NEXT) Tj ET".to_vec());
+    doc.save(&path).unwrap();
+    let id = "ocr-adjacent".to_owned();
+    let before = engine.render(id.clone(), path.clone(), 0, 1600).unwrap();
+    let neighbour = before
+        .text
+        .objects
+        .iter()
+        .find(|item| item.text.trim() == "NEXT")
+        .unwrap();
+    let action = |value: &str| EditAction::InsertOcrText {
+        page: 0,
+        region: pdf_core::ocr::Region([0.06, 0.215, 0.158, 0.26]),
+        ink_region: None,
+        text: value.into(),
+    };
+    assert!(matches!(
+        engine.edit(id.clone(), 0, action("THIS CANNOT FIT IN THE FIELD")),
+        Err(EngineError::TextOverflow)
+    ));
+    engine.edit(id.clone(), 0, action("ABCD")).unwrap();
+    let after = engine.render(id, path, 0, 1600).unwrap();
+    assert_eq!(after.text.objects.len(), 2);
+    let next = after
+        .text
+        .objects
+        .iter()
+        .find(|item| item.text.trim() == "NEXT")
+        .unwrap();
+    assert_eq!(next.screen_bounds, neighbour.screen_bounds);
+    let inserted = after
+        .text
+        .objects
+        .iter()
+        .find(|item| item.text.trim() == "ABCD")
+        .unwrap();
+    assert!(
+        inserted.screen_bounds.iter().map(|p| p[0]).max().unwrap()
+            < next.screen_bounds.iter().map(|p| p[0]).min().unwrap()
+    );
+}
+
+#[test]
 #[ignore = "requires bundled Windows PDFium, fonts, and qpdf"]
 fn ocr_replaces_native_fragments_without_duplicate_boxes_and_keeps_the_pdf_font() {
     let resources =
@@ -288,6 +349,26 @@ fn ocr_replaces_native_fragments_without_duplicate_boxes_and_keeps_the_pdf_font(
     fs::write(&path, &original).unwrap();
     let id = "ocr-native".to_owned();
     let before = engine.render(id.clone(), path.clone(), 0, 800).unwrap();
+    // Empty, partially clipped, and two-line selections must leave revision 0 intact.
+    for bounds in [
+        [0.05, 0.01, 0.53, 0.1],
+        [0.055, 0.21, 0.36, 0.26],
+        [0.055, 0.21, 0.53, 0.31],
+    ] {
+        assert!(matches!(
+            engine.edit(
+                id.clone(),
+                0,
+                EditAction::InsertOcrText {
+                    page: 0,
+                    region: pdf_core::ocr::Region(bounds),
+                    ink_region: None,
+                    text: "Do not overlay".into(),
+                }
+            ),
+            Err(EngineError::UnsupportedText)
+        ));
+    }
     let font = before
         .text
         .objects

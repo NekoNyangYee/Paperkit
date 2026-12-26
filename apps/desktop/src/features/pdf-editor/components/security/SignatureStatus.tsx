@@ -41,7 +41,7 @@ export function SignatureStatus({ reports }: { reports: SignatureReport[] }) {
         원본 {status}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="w-[min(92vw,480px)] p-6">
+        <DialogContent className="w-[min(92vw,480px)]">
           <DialogTitle className="text-lg font-semibold">원본 디지털 서명</DialogTitle>
           <DialogDescription className="mt-2 text-sm text-stone-600">
             파일을 열었을 때의 원본과 이 컴퓨터의 Windows 인증서 정보를 기준으로 확인했습니다.

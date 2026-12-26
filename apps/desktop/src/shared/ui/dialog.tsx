@@ -4,7 +4,12 @@ import { cn } from "@/shared/lib/utils";
 import { ModalFrame } from "./modal-frame";
 export const Dialog = Primitive.Root;
 export function DialogTitle({ className, ...props }: ComponentProps<typeof Primitive.Title>) {
-  return <Primitive.Title className={cn("pr-9", className)} {...props} />;
+  return (
+    <Primitive.Title
+      className={cn("pr-9", className, "text-xl font-bold leading-6 [overflow-wrap:anywhere]")}
+      {...props}
+    />
+  );
 }
 export const DialogDescription = Primitive.Description;
 export const DialogTrigger = Primitive.Trigger;

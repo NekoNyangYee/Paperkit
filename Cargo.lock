@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "paperkit-desktop"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "pdf-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "lopdf",
  "pdfium-render",

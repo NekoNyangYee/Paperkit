@@ -84,7 +84,7 @@ export function ToolShelf({ onOpen }: { onOpen: (tool?: LibraryTool) => void }) 
   return (
     <aside
       aria-labelledby="toolbox-title"
-      className="min-w-0 border-t border-stone-300/80 pt-6 lg:border-l lg:border-t-0 lg:pl-workspace lg:pt-0"
+      className="min-w-0 border-t border-stone-300/80 pt-6 lg:sticky lg:top-workspace lg:h-[calc(100dvh-2.5rem-2*var(--spacing-workspace))] lg:self-start lg:overflow-y-auto lg:border-l lg:border-t-0 lg:pl-workspace lg:pt-0"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 id="toolbox-title" className="text-base font-semibold">

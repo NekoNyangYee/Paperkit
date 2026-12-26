@@ -1,4 +1,4 @@
-//! Replaces text in a selected area, or adds editable text over an image.
+//! Replace one complete line. Never paint over unremovable source content.
 use crate::{engine::error::EngineError as Error, ocr::Region, text};
 use pdfium_render::prelude::*;
 use std::path::Path;
@@ -43,10 +43,10 @@ fn insert_candidate(
     fonts: &Path,
     preserve_font: bool,
 ) -> Result<Vec<u8>, Error> {
-    let lines: Vec<_> = text.trim().lines().map(str::trim_end).collect();
+    let line = text.trim();
     if text.len() > 8192
-        || lines.is_empty()
-        || lines.len() > 40
+        || line.is_empty()
+        || line.lines().count() != 1
         || text
             .chars()
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r'))
@@ -75,6 +75,7 @@ fn insert_candidate(
     let [left, top, right, bottom] = region
         .pixels(bitmap_width, bitmap_height)
         .ok_or(Error::UnsupportedText)?;
+    let original_pixels = bitmap.as_rgba_bytes();
     drop(bitmap);
     let point = |x, y| {
         page.pixels_to_points(x as i32, y as i32, &config)
@@ -108,17 +109,76 @@ fn insert_candidate(
         })
         .collect();
     source.sort_by_key(|object| object.id);
-    if let Some(bytes) = source
-        .first()
-        .filter(|object| {
-            preserve_font && source.len() == 1 && lines.len() == 1 && object.text != lines[0]
-        })
-        .and_then(|object| {
-            super::replace_text_object(pdfium, original, index, object.id, Some(lines[0]), None)
-                .ok()
-        })
-    {
-        return Ok(bytes);
+    // A cropped line must not silently keep clipped glyphs or merge columns.
+    let contains = |l: f32, b: f32, r: f32, t: f32| {
+        l >= x.value - sx && r <= right_x.value + sx && b >= y.value - sy && t <= top_y.value + sy
+    };
+    let overlaps = |l: f32, b: f32, r: f32, t: f32| {
+        r > x.value + sx && l < right_x.value - sx && t > y.value + sy && b < top_y.value - sy
+    };
+    let mut form_id = None;
+    let mut spans = Vec::new();
+    for (id, obj) in page.objects().iter().enumerate() {
+        if obj.as_text_object().is_none()
+            && obj.as_x_object_form_object().is_none()
+            && obj.as_image_object().is_none()
+        {
+            continue;
+        }
+        let bounds = obj.bounds().map_err(|_| Error::UnsupportedText)?;
+        let (l, b, r, t) = (
+            bounds.left().value,
+            bounds.bottom().value,
+            bounds.right().value,
+            bounds.top().value,
+        );
+        if !overlaps(l, b, r, t) {
+            continue;
+        }
+        if let Some(form) = obj.as_x_object_form_object() {
+            // Removing this Do invocation leaves other uses of the same XObject intact.
+            if !source.is_empty() || form.len() != 1 || form_id.is_some() {
+                return Err(Error::UnsupportedText);
+            }
+            let child = form.get(0).map_err(|_| Error::UnsupportedText)?;
+            let q = child
+                .as_text_object()
+                .ok_or(Error::UnsupportedText)?
+                .bounds()
+                .map_err(|_| Error::UnsupportedText)?;
+            let m = obj.matrix().map_err(|_| Error::UnsupportedText)?;
+            for (px, py) in [
+                (q.x1(), q.y1()),
+                (q.x2(), q.y2()),
+                (q.x3(), q.y3()),
+                (q.x4(), q.y4()),
+            ] {
+                let (cx, cy) = m.apply_to_points(px, py);
+                if !contains(cx.value, cy.value, cx.value, cy.value) {
+                    return Err(Error::UnsupportedText);
+                }
+            }
+            form_id = Some(id);
+        } else if obj.as_image_object().is_some()
+            || !contains(l, b, r, t)
+            || !source.iter().any(|o| o.id == id)
+        {
+            return Err(Error::UnsupportedText);
+        } else {
+            if r > l && t > b {
+                spans.push((l, b, r, t));
+            }
+        }
+    }
+    if spans.is_empty() && form_id.is_none() {
+        return Err(Error::UnsupportedText);
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if spans.windows(2).any(|pair| {
+        let [(l1, b1, r1, t1), (l2, b2, _, t2)] = [pair[0], pair[1]];
+        b1.max(b2) >= t1.min(t2) || l2 - r1 > 2.0 * (t1 - b1).max(t2 - b2) || l1 >= r1
+    }) {
+        return Err(Error::UnsupportedText);
     }
     let (x, y, right_x, top_y) = match ink_region
         .filter(|_| source.is_empty())
@@ -133,41 +193,10 @@ fn insert_candidate(
         }
         None => (x, y, right_x, top_y),
     };
-    let area = PdfRect::new(y, x, top_y, right_x);
-    let needed = lines.concat();
-    if preserve_font && source.len() > 1 {
-        let mut layout = text::extract(&doc, &page, &config);
-        text::layout::reconstruct(&page, &config, &mut layout);
-        let ids: std::collections::BTreeSet<_> = source.iter().map(|item| item.id).collect();
-        if let Some(group) = layout.groups.iter().find(|group| {
-            group.text != text
-                && group
-                    .runs
-                    .iter()
-                    .map(|run| run.object)
-                    .collect::<std::collections::BTreeSet<_>>()
-                    == ids
-        }) {
-            let result = if group.can_flow {
-                super::flow::replace(
-                    pdfium,
-                    original,
-                    index,
-                    &[group.id],
-                    Some(text),
-                    None,
-                    None,
-                    fonts,
-                    None,
-                )
-            } else {
-                super::replace::replace_group(pdfium, original, index, group.id, text)
-            };
-            if let Ok(bytes) = result {
-                return Ok(bytes);
-            }
-        }
-    }
+
+    // Do not reuse a fragmented TJ layout: its old per-glyph offsets can
+    // overlap after substitution. Build one run fitted to the original ink.
+    let needed = line;
     let mut font_choice = None;
     if preserve_font {
         let mut ordered = source.clone();
@@ -184,7 +213,7 @@ fn insert_candidate(
             let reusable = if font.is_embedded().unwrap_or(false) {
                 font.data()
                     .ok()
-                    .is_some_and(|bytes| crate::fonts::validate_original(&bytes, &needed).is_ok())
+                    .is_some_and(|bytes| crate::fonts::validate_original(&bytes, needed).is_ok())
             } else {
                 crate::text::standard_font(&item.font) && needed.is_ascii()
             };
@@ -192,7 +221,7 @@ fn insert_candidate(
                 font_choice = Some((font.token(), None));
                 break;
             }
-            if let Ok(bytes) = crate::fonts::preserved_bytes(&doc, &font, &needed) {
+            if let Ok(bytes) = crate::fonts::preserved_bytes(&doc, &font, needed) {
                 font_choice = Some((font.token(), Some(bytes)));
                 break;
             }
@@ -206,98 +235,124 @@ fn insert_candidate(
             .load_true_type_from_bytes(&bytes, true)
             .map_err(|_| Error::FontUnavailable)?,
         None => {
-            let bytes = crate::fonts::load(fonts, "pretendard", &needed)?;
+            let bytes = crate::fonts::load(fonts, "pretendard", needed)?;
             doc.fonts_mut()
                 .load_true_type_from_bytes(&bytes, true)
                 .map_err(|_| Error::FontUnavailable)?
         }
     };
-    let mut page = doc.pages().get(index).map_err(|_| Error::InvalidPage)?;
-    let leading = (top_y.value - y.value) / lines.len() as f32;
-    let original_style = source.iter().copied().max_by(|a, b| {
-        a.matrix[5]
-            .total_cmp(&b.matrix[5])
-            .then_with(|| b.matrix[4].total_cmp(&a.matrix[4]))
-    });
-    let left_edge = original_style.map_or(x.value + 1.0, |item| item.matrix[4].max(x.value));
-    let baseline = original_style.map_or(top_y.value - leading * 0.8, |item| {
-        item.matrix[5].clamp(y.value, top_y.value)
-    });
-    let width = right_x.value - left_edge;
-    let original_size = original_style.map_or(24.0, |item| item.font_size * item.matrix[3].abs());
-    let mut size = (leading * 0.82).min(original_size);
-    for line in lines.iter().filter(|line| !line.trim().is_empty()) {
-        let probe = PdfPageTextObject::new(&doc, line, token, PdfPoints::new(size))
-            .map_err(|_| Error::EditFailed)?;
-        let bounds = probe.bounds().map_err(|_| Error::EditFailed)?;
-        let measured = bounds.right().value.max(bounds.width().value);
-        if measured > width - 2.0 {
-            size *= (width - 2.0) / measured;
-        }
+    let mut page = if form_id.is_some() {
+        doc.pages().get(index).map_err(|_| Error::InvalidPage)?
+    } else {
+        // Isolate PDFium font encoding from the original page content.
+        doc.pages_mut()
+            .create_page_at_end(PdfPagePaperSize::a4())
+            .map_err(|_| Error::EditFailed)?
+    };
+    let (mut l, mut b, mut r, mut t) = (x.value, y.value, right_x.value, top_y.value);
+    if let Some(first) = spans.first() {
+        l = l.max(first.0);
+        r = r.min(spans.iter().map(|s| s.2).fold(f32::NEG_INFINITY, f32::max));
+        b = b.max(spans.iter().map(|s| s.1).fold(f32::INFINITY, f32::min));
+        t = t.min(spans.iter().map(|s| s.3).fold(f32::NEG_INFINITY, f32::max));
     }
-    if size < 4.0 {
+    let style = source
+        .iter()
+        .copied()
+        .min_by(|a, b| a.matrix[4].total_cmp(&b.matrix[4]));
+    let original_size = style.map_or(t - b, |item| item.font_size * item.matrix[3].abs());
+    let probe = PdfPageTextObject::new(&doc, line, token, PdfPoints::new(original_size))
+        .map_err(|_| Error::EditFailed)?;
+    let q = probe.bounds().map_err(|_| Error::EditFailed)?;
+    let scale = 1.0_f32
+        .min((r - l) / q.width().value)
+        .min((t - b) / q.height().value);
+    let size = original_size * scale;
+    if !size.is_finite() || size < 4.0 || scale < 0.55 {
         return Err(Error::TextOverflow);
     }
+    let left_edge = l - q.left().value * scale;
+    let low = b - q.bottom().value * scale;
+    let high = (t - q.top().value * scale).max(low);
+    let baseline = style.map_or((low + high) * 0.5, |item| item.matrix[5].clamp(low, high));
+    drop(probe);
     page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
-    if source.is_empty() {
+    if let Some(id) = form_id {
         page.objects_mut()
-            .create_path_object_rect(area, None, None, Some(PdfColor::WHITE))
+            .remove_object_at_index(id)
             .map_err(|_| Error::EditFailed)?;
-    } else {
-        for object in source.iter().rev() {
-            page.objects_mut()
-                .remove_object_at_index(object.id)
-                .map_err(|_| Error::EditFailed)?;
-        }
     }
     let start = page.objects().len();
-    let mut expected = Vec::new();
-    for (row, line) in lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| !line.trim().is_empty())
-    {
-        let mut object = PdfPageTextObject::new(&doc, line, token, PdfPoints::new(size))
-            .map_err(|_| Error::EditFailed)?;
+    let mut object = PdfPageTextObject::new(&doc, line, token, PdfPoints::new(size))
+        .map_err(|_| Error::EditFailed)?;
+    object
+        .reset_matrix(PdfMatrix::new(1.0, 0.0, 0.0, 1.0, left_edge, baseline))
+        .map_err(|_| Error::EditFailed)?;
+    if let Some(original) = style {
+        let [r, g, b, a] = original.color;
         object
-            .reset_matrix(PdfMatrix::new(
-                1.0,
-                0.0,
-                0.0,
-                1.0,
-                left_edge,
-                baseline - row as f32 * leading,
-            ))
+            .set_fill_color(PdfColor::new(r, g, b, a))
             .map_err(|_| Error::EditFailed)?;
-        if let Some(original) = original_style {
-            let [r, g, b, a] = original.color;
-            object
-                .set_fill_color(PdfColor::new(r, g, b, a))
-                .map_err(|_| Error::EditFailed)?;
-        }
-        page.objects_mut()
-            .add_text_object(object)
-            .map_err(|_| Error::EditFailed)?;
-        expected.push(line.trim());
     }
+    page.objects_mut()
+        .add_text_object(object)
+        .map_err(|_| Error::EditFailed)?;
     page.regenerate_content().map_err(|_| Error::EditFailed)?;
     drop(page);
     let bytes = doc.save_to_bytes().map_err(|_| Error::EditFailed)?;
+    let bytes = if form_id.is_none() {
+        let ids = source.iter().map(|o| o.id).collect();
+        crate::content_stream::text_patch::replace_line(&bytes, index, &before.objects, &ids)
+            .ok_or(Error::VerificationFailed)?
+    } else {
+        bytes
+    };
     {
         let check = pdfium
             .load_pdf_from_byte_slice(&bytes, None)
             .map_err(|_| Error::EditFailed)?;
         let page = check.pages().get(index).map_err(|_| Error::EditFailed)?;
-        for (offset, text) in expected.into_iter().enumerate() {
-            let object = page
-                .objects()
-                .get(start + offset)
-                .map_err(|_| Error::EditFailed)?;
-            if !object
+        let start = if form_id.is_none() {
+            page.objects()
+                .len()
+                .checked_sub(1)
+                .ok_or(Error::VerificationFailed)?
+        } else {
+            start
+        };
+        let obj = page.objects().get(start).map_err(|_| Error::EditFailed)?;
+        if page.objects().len() != start + 1
+            || !obj
                 .as_text_object()
-                .is_some_and(|actual| actual.text().trim() == text)
-            {
-                return Err(Error::EditFailed);
+                .is_some_and(|actual| actual.text().trim() == line)
+        {
+            return Err(Error::EditFailed);
+        }
+        let q = obj.bounds().map_err(|_| Error::VerificationFailed)?;
+        if q.left().value < l - sx
+            || q.right().value > r + sx
+            || q.bottom().value < b - sy
+            || q.top().value > t + sy
+        {
+            return Err(Error::VerificationFailed);
+        }
+        let rendered = page
+            .render_with_config(&config)
+            .map_err(|_| Error::VerificationFailed)?;
+        if rendered.width() as u32 != bitmap_width || rendered.height() as u32 != bitmap_height {
+            return Err(Error::VerificationFailed);
+        }
+        let after = rendered.as_rgba_bytes();
+        for (row, (old, new)) in original_pixels
+            .chunks_exact(bitmap_width as usize * 4)
+            .zip(after.chunks_exact(bitmap_width as usize * 4))
+            .enumerate()
+        {
+            let outside = row < top.saturating_sub(2) as usize || row >= (bottom + 2) as usize;
+            let start = left.saturating_sub(2) as usize * 4;
+            let end = (right + 2).min(bitmap_width) as usize * 4;
+            if (outside && old != new) || old[..start] != new[..start] || old[end..] != new[end..] {
+                return Err(Error::VerificationFailed);
             }
         }
     }

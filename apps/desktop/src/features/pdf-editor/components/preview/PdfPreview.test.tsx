@@ -1663,6 +1663,8 @@ it("opens read-only, blocks editing shortcuts, and enables an input at the text 
   );
   render(<PdfPreview file={file} />);
   await screen.findByRole("img", { name: "example.pdf · 1페이지" });
+  expect(screen.queryByRole("button", { name: "글자 추출" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "마스킹" })).toBeNull();
   expect(screen.getByRole("note").textContent).toContain("읽기 전용");
   expect(screen.queryByRole("button", { name: "텍스트 선택: Hello World" })).toBeNull();
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
@@ -2442,6 +2444,45 @@ it("releases cached page content when the document closes", async () => {
   ).toHaveLength(2);
 });
 
+it("uses a complete native line for correction without raster OCR", async () => {
+  mocks.invoke.mockImplementation(async (command, args) => {
+    if (command === "render_selected_page") return groupedPage(args.pageIndex, args.width);
+    if (command === "suggest_ocr_correction") return "Hello World";
+    if (command === "edit_document") throw new Error("test rejection");
+  });
+  render(<PdfPreview file={file} />);
+  await enableEditing();
+  fireEvent.click(screen.getByRole("button", { name: "AI 텍스트 추출" }));
+  fireEvent.click(screen.getByRole("button", { name: "텍스트 박스 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "추출" }));
+  await screen.findByText(/기존 글자를 분리해 교체할 수 없습니다/);
+  expect(mocks.invoke).toHaveBeenCalledWith("suggest_ocr_correction", { text: "Hello World" });
+  expect(mocks.invoke.mock.calls.some(([cmd]) => cmd === "extract_page_text")).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("selects a PDF box and waits for extraction without a dialog", async () => {
+  mocks.invoke.mockImplementation(async (command, args) => {
+    if (command === "render_selected_page") return groupedPage(args.pageIndex, args.width, true);
+    if (command === "extract_page_text")
+      return { text: "첫 줄\n둘째 줄", source: "tesseract", confidence: 81 };
+  });
+  render(<PdfPreview file={file} />);
+  await screen.findByRole("img", { name: "example.pdf · 1페이지" });
+  await enableEditing();
+  fireEvent.click(screen.getByRole("button", { name: "AI 텍스트 추출" }));
+  expect(screen.getByText("추출할 텍스트 박스를 클릭하세요.")).toBeTruthy();
+  const extract = screen.getByRole("button", { name: "추출" }) as HTMLButtonElement;
+  expect(extract.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "텍스트 박스 1" }));
+  expect(extract.disabled).toBe(false);
+  expect(mocks.invoke.mock.calls.some(([cmd]) => cmd === "extract_page_text")).toBe(false);
+  fireEvent.click(extract);
+  await screen.findByText(/한 줄을 정확히 인식하지 못했습니다/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mocks.invoke.mock.calls.some(([cmd]) => cmd === "edit_document")).toBe(false);
+});
+
 it("shows both AI steps and uses only the clicked line before opening a fitted editor", async () => {
   let revision = 0;
   type OcrResponse = { text: string; source: string; confidence: number };
@@ -2503,6 +2544,7 @@ it("shows both AI steps and uses only the clicked line before opening a fitted e
   fireEvent.doubleClick(block, { clientX: 150, clientY: 280 });
   const warning = await screen.findByText(/이 블록은 서식이나 경계가 복잡합니다/);
   fireEvent.click(within(warning).getByRole("button", { name: "AI 텍스트 추출" }));
+  fireEvent.click(await screen.findByRole("button", { name: "추출" }));
   expect(await screen.findByText("1/2 글자를 추출하고 있어요…")).toBeTruthy();
   expect(screen.queryByRole("dialog", { name: /페이지 글자/ })).toBeNull();
   expect(mocks.invoke).toHaveBeenCalledWith(

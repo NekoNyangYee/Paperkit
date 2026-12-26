@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButton, type ButtonAction } from "./action-button";
-import { Button } from "./button";
-import { DialogFeedbackIcon, type ConfirmKind } from "./dialog-feedback";
+
+import { type ConfirmKind } from "./dialog-feedback";
 import {
   AlertDialog,
   AlertDialogContent,
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogAction,
+  AlertFooter,
 } from "./alert-dialog";
 export function useConfirmDialog({
   kind,
@@ -61,17 +62,9 @@ export function useConfirmDialog({
           focus.current?.focus();
         }}
       >
-        <DialogFeedbackIcon kind={kind} />
-        <AlertDialogTitle className="text-lg font-semibold">{title}</AlertDialogTitle>
-        <AlertDialogDescription className="mt-3 text-sm leading-6 text-stone-600">
-          {description}
-        </AlertDialogDescription>
-        <div className="mt-6 flex justify-end gap-2">
-          {kind === "warning" && (
-            <Button variant="link" onClick={() => finish(false)}>
-              돌아가기
-            </Button>
-          )}
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{description}</AlertDialogDescription>
+        <AlertFooter cancel={kind === "warning" ? "돌아가기" : "취소"}>
           <AlertDialogAction asChild>
             <ActionButton
               action={action}
@@ -87,7 +80,7 @@ export function useConfirmDialog({
               }
             />
           </AlertDialogAction>
-        </div>
+        </AlertFooter>
       </AlertDialogContent>
     </AlertDialog>
   );

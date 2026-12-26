@@ -33,7 +33,7 @@ it("keeps cancellation as the default and resolves discard only on explicit conf
 it("dismisses a notification without reopening it on unrelated rerenders", async () => {
   const view = render(<MessageDialog message="저장했습니다." />);
   expect(screen.getByRole("alertdialog")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  fireEvent.click(screen.getByRole("button", { name: "확인" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   view.rerender(<MessageDialog message="저장했습니다." />);
   expect(screen.queryByRole("alertdialog")).toBeNull();
